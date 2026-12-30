@@ -196,26 +196,8 @@ groups:
           summary: "网关事件投递队列积压超过 20 条"
           description: "deliveries 表中 pending/retry/failed 持续超过 20 条，检查通知渠道可达性与 worker 健康状态。"
 
-  - name: astra-parity-and-cost
+  - name: astra-llm-cost
     rules:
-      - alert: ASTRAParityDriftDetected
-        expr: astra_parity_drift_alerts_count > 0
-        for: 5m
-        labels:
-          severity: warning
-        annotations:
-          summary: "实盘与回放一致性审计检测到漂移告警"
-          description: "astra_parity_drift_alerts_count > 0，实盘意图或成交滑点与回放引擎存在显著偏差，请核对工作台对账卡片。"
-
-      - alert: ASTRAParityAuditStale
-        expr: astra_parity_checked_cycles > 0 and astra_parity_audit_age_seconds > 129600
-        for: 15m
-        labels:
-          severity: warning
-        annotations:
-          summary: "实盘与回放一致性审计超过 36 小时未刷新"
-          description: "parity_audit_latest.json 超过 36 小时未更新，检查每日 03:15 parity_audit 调度任务。"
-
       - alert: ASTRALLMModelFailureSpike
         expr: |
           (

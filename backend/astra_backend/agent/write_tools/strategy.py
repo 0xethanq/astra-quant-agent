@@ -141,7 +141,7 @@ def _propose_llm_strategy_version(args: Dict[str, Any]) -> Dict[str, Any]:
 def _propose_strategy_activation(args: Dict[str, Any]) -> Dict[str, Any]:
     version_id = str(args.get("version_id") or "").strip()
     if not version_id:
-        raise ValueError("请提供要发布的 V2 版本 ID")
+        raise ValueError("请提供要发布的策略版本 ID")
     reason = str(args.get("reason") or args.get("evidence") or "").strip()
     evidence = str(args.get("evidence") or "").strip()
     account = _tw().account_key()
@@ -266,6 +266,7 @@ def _propose_strategy_activation(args: Dict[str, Any]) -> Dict[str, Any]:
         "review_verdict": review["verdict"]["status"],
         "review_gaps": review_gaps,
         "ai_lab": review.get("ai_lab"),
+        "handoff_preview": review.get("handoff_preview"),
         "summary": (
             "未检测到通过防过拟合门禁的完整回放验证报告，建议先在策略工作台完成回放校验。"
             if gate_failed
@@ -281,6 +282,7 @@ def _propose_strategy_activation(args: Dict[str, Any]) -> Dict[str, Any]:
         "reason": reason or evidence,
         "evidence": evidence,
         "review": review,
+        "handoff_preview": review.get("handoff_preview"),
         "validation_evidence": validation_evidence,
         "precheck": precheck,
         "payload": {
@@ -399,73 +401,6 @@ def _propose_policy_restore(args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _propose_playbook_state(args: Dict[str, Any]) -> Dict[str, Any]:
-    from astra_backend.playbook_registry import (
-        PLAYBOOK_CATALOG,
-        VALID_PLAYBOOK_STATES,
-        evaluate_playbook_promotion_gate,
-        load_playbook_registry,
-    )
-
-    pb = str(args.get("playbook") or "").strip()
-    if pb not in PLAYBOOK_CATALOG:
-        raise ValueError(f"未知 Playbook：{pb}")
-    target_state = str(args.get("target_state") or "").strip().upper()
-    if target_state not in VALID_PLAYBOOK_STATES:
-        raise ValueError(f"无效状态 {target_state}，可选：{', '.join(VALID_PLAYBOOK_STATES)}")
-    weight_raw = args.get("weight")
-    weight = float(weight_raw) if weight_raw is not None else None
-    note = str(args.get("note") or args.get("reason") or "").strip()
-    evidence = str(args.get("evidence") or note).strip()
-    force = bool(args.get("force", False))
-
-    reg = load_playbook_registry()["playbooks"][pb]
-    gate = evaluate_playbook_promotion_gate(pb, target_state)
-    blockers = list(gate.get("blockers") or [])
-    precheck = {
-        "kind": "playbook_promotion",
-        "status": "pass" if gate["allowed"] else "warn",
-        "gate_passed": bool(gate["allowed"]),
-        "summary": (
-            f"{pb} 满足迁移至 {target_state} 的经验门禁条件"
-            if gate["allowed"]
-            else f"{pb} 暂不满足 {target_state} 门禁：{'; '.join(blockers)}"
-        ),
-        "warnings": blockers,
-    }
-    diffs = [
-        {
-            "field": "state",
-            "label": "生命周期状态",
-            "before": str(reg.get("state")),
-            "after": target_state,
-        }
-    ]
-    if weight is not None:
-        diffs.append({
-            "field": "weight",
-            "label": "战法权重系数",
-            "before": str(reg.get("weight")),
-            "after": str(round(weight, 4)),
-        })
-    return {
-        "id": _item_id(),
-        "domain": "strategy",
-        "action": "set_playbook_state",
-        "title": f"调整 Playbook · {pb} -> {target_state}",
-        "reason": note or f"提议将 {pb} 状态调整为 {target_state}",
-        "evidence": evidence,
-        "precheck": precheck,
-        "payload": {
-            "playbook": pb,
-            "target_state": target_state,
-            "weight": weight,
-            "note": note,
-            "force": force,
-        },
-        "diff_type": "kv",
-        "high_risk": target_state in {"CANARY", "ACTIVE"} and reg.get("empirical_tier") in {"experimental", "shadow_guarded"},
-        "required_phrase": "PROMOTE EXPERIMENTAL PLAYBOOK" if (target_state in {"CANARY", "ACTIVE"} and not gate["allowed"]) else "",
-        "warnings": blockers,
-        "diff": diffs,
-    }
+    _ = args
+    raise ValueError("Playbook 战法状态管理已在 2.0 纯 AI 架构中移除")
 

@@ -159,14 +159,10 @@ class LlmCostTelemetryAndBudgetTest(unittest.TestCase):
                     self.assertAlmostEqual(reloaded["max_cycle_budget_usd"], 0.75, places=4)
                     self.assertEqual(reloaded["max_cycle_tokens"], 120_000)
 
-            # Copilot read tools: inspect_parity_audit & inspect_llm_cost_breakdown
+            # Copilot read tools: inspect_llm_cost_breakdown
             schema_names = {s["name"] for s in tools_read.READ_TOOL_SCHEMAS}
-            self.assertIn("inspect_parity_audit", schema_names)
+            self.assertNotIn("inspect_parity_audit", schema_names)
             self.assertIn("inspect_llm_cost_breakdown", schema_names)
-            with patch.object(tools_read, "_read_data_json", return_value=None):
-                res_empty = tools_read.execute_read_tool("inspect_parity_audit", {})
-                self.assertTrue(res_empty["ok"])
-                self.assertFalse(res_empty["has_report"])
             gw_db = Path(td) / "gw.db"
             GatewayStore(gw_db)
             with patch("astra_gateway.publisher.DB_PATH", gw_db):

@@ -488,8 +488,6 @@ from astra_backend.agent.read_tools.telemetry import (
     _tool_inspect_feature_graduation,
     _tool_inspect_llm_cost_breakdown,
     _tool_inspect_opportunity_funnel,
-    _tool_inspect_parity_audit,
-    _tool_inspect_playbook_scorecard,
 )
 
 _READ_HANDLERS = {
@@ -509,11 +507,9 @@ _READ_HANDLERS = {
     "inspect_council_debates": _tool_inspect_council_debates,
     "inspect_order_execution_and_cancels": _tool_inspect_order_execution_and_cancels,
     "inspect_evolution_and_shadow": _tool_inspect_evolution_and_shadow,
-    "inspect_parity_audit": _tool_inspect_parity_audit,
     "inspect_llm_cost_breakdown": _tool_inspect_llm_cost_breakdown,
     "inspect_feature_graduation": _tool_inspect_feature_graduation,
     "inspect_opportunity_funnel": _tool_inspect_opportunity_funnel,
-    "inspect_playbook_scorecard": _tool_inspect_playbook_scorecard,
 }
 
 

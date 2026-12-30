@@ -30,46 +30,6 @@ def test_cost_model_round_trip_bps_properties_and_alias():
     assert rt == {"BTC": pytest.approx(16.0)}
 
 
-def test_v3_allocator_emits_actionable_confidence_for_close_and_reduce():
-    from scripts.brain.portfolio_allocator import allocate_portfolio_v3
-    from scripts.factors.opportunity_bundle import OpportunityBundle, PositionReevalObject
-
-    reeval_close = PositionReevalObject(
-        inst_id="BTC-USDT-SWAP",
-        pos_side="long",
-        entry_playbook="breakout_4h",
-        entry_regime="TREND_EXPANSION",
-        current_regime="VOL_SHOCK_CHAOS",
-        thesis_intact=False,
-        invalidation_triggered=True,
-        recommended_action="CLOSE_THESIS_INVALIDATED",
-        hold_value_bps=-80.0,
-        exit_value_bps=0.0,
-        reason="15m structure invalidated",
-    )
-    bundle = OpportunityBundle(as_of_ms=1_700_000_000_000, candidates=(), shadow_candidates=(), reevals=(reeval_close,))
-    packages = [{"instId": "BTC-USDT-SWAP", "price": 60000.0}, {"instId": "ETH-USDT-SWAP", "price": 3000.0}]
-    live_positions = [
-        {"instId": "BTC-USDT-SWAP", "side": "long", "pos": 1.0, "avgPx": 61000.0, "ctVal": 0.01},
-        {"instId": "ETH-USDT-SWAP", "side": "long", "pos": 1.0, "avgPx": 3050.0, "ctVal": 0.1},
-    ]
-    out = allocate_portfolio_v3(
-        bundle=bundle,
-        packages=packages,
-        live_positions=live_positions,
-        pending_orders=[],
-        equity_usdt=10_000.0,
-        risk={"min_rr": 1.6, "max_rr": 2.8, "leverage": 3},
-        position_reviews={"ETH-USDT-SWAP": {"verdict": "REDUCE_PARTIAL", "reduce_pct": 0.5, "reason": "trim risk"}},
-        strategy_mode="candidate_portfolio_v3",
-    )
-    pm = {row["instId"]: row for row in out["position_management"]}
-    assert pm["BTC-USDT-SWAP"]["action"] == "CLOSE_MARKET"
-    assert pm["BTC-USDT-SWAP"]["confidence"] >= 85.0
-    assert pm["ETH-USDT-SWAP"]["action"] == "REDUCE_PARTIAL"
-    assert pm["ETH-USDT-SWAP"]["confidence"] >= 80.0
-
-
 def test_v3_decisions_skip_secondary_calibration_and_asset_multiplier(tmp_path):
     from scripts.brain.decisions import assemble_decision_cache
 
@@ -137,35 +97,6 @@ def test_v3_decisions_skip_secondary_calibration_and_asset_multiplier(tmp_path):
     )
     # AI-only decision assembly preserves raw AI margin_usdt without legacy asset_multipliers mutation.
     assert cache_v2["BTC-USDT-SWAP"]["decision"]["margin_usdt"] == pytest.approx(200.0)
-
-
-def test_stage5_reeval_quant_pure_stays_deterministic_without_v2_llm(tmp_path):
-    from scripts.brain.stage5_reeval import run_stage5_reversal_reeval
-
-    watch_file = tmp_path / "reversal_watch.json"
-    watch_file.write_text(json.dumps({
-        "BTC-USDT-SWAP": {"instId": "BTC-USDT-SWAP", "closed_side": "long", "ts": 10**10, "ttl_s": 1800, "reeval_done": False}
-    }), encoding="utf-8")
-
-    llm_called = []
-
-    def _boom_llm(_msgs, _strat):
-        llm_called.append(True)
-        raise AssertionError("V2 LLM must not be called for quant_pure Stage-5 reeval")
-
-    out = run_stage5_reversal_reeval(
-        watched_items=[{"instId": "BTC-USDT-SWAP", "closed_side": "long", "invalidation_triggered": True, "reason": "flip"}],
-        all_factors=[{"instId": "BTC-USDT-SWAP", "name": "BTC", "price": 60000.0, "market_data_valid": True}],
-        active_positions=[],
-        usdt_available=5000.0,
-        strategy={"id": "v3_pure", "mode": "quant_pure", "veto_mode": "deterministic"},
-        watch_path=str(watch_file),
-        llm_request_fn=_boom_llm,
-    )
-    assert llm_called == []
-    assert isinstance(out, dict)
-    saved = json.loads(watch_file.read_text(encoding="utf-8"))
-    assert saved["BTC-USDT-SWAP"]["reeval_done"] is True
 
 
 # ---------------------------------------------------------------------------

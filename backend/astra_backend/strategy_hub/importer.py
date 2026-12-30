@@ -27,8 +27,6 @@ from astra_backend.strategy_hub.schema import (
 from astra_backend.strategy_workbench import (
     ONLINE_STRATEGY_MODE,
     OnlineStrategyDraft,
-    QUANT_PURE_STRATEGY_MODE,
-    V3_STRATEGY_MODE,
     public_version,
     save_version,
 )
@@ -114,45 +112,34 @@ def _freeze_imported_strategy_spec(
     ``strategy_workbench.activate() -> resolve_strategy_model()``.
     """
     is_discretionary = draft.mode == ONLINE_STRATEGY_MODE
-    is_v3 = draft.mode == V3_STRATEGY_MODE
-    is_quant_pure = draft.mode == QUANT_PURE_STRATEGY_MODE
 
     spec = draft.model_dump()
-    if draft.entry_policy == "original":
-        spec.pop("entry_policy", None)
+    spec.pop("entry_policy", None)
     if draft.position_handoff == "isolate_legacy":
         spec.pop("position_handoff", None)
-    if draft.counter_4h_policy is None:
-        spec["counter_4h_policy"] = "strict_4h"
+    spec["counter_4h_policy"] = "llm_decides"
     if draft.wakeup_policy is None:
         spec.pop("wakeup_policy", None)
     if draft.prompt_mode is None:
         spec.pop("prompt_mode", None)
 
-    spec["schema_version"] = draft.mode
-    if is_quant_pure:
-        spec["veto_mode"] = "deterministic"
+    spec["schema_version"] = ONLINE_STRATEGY_MODE
+    if not draft.council_enabled:
         spec.pop("council_enabled", None)
-        spec.pop("model_mode", None)
-    else:
-        if not draft.council_enabled:
-            spec.pop("council_enabled", None)
-        if is_v3 and draft.veto_mode == "deterministic":
-            spec.pop("model_mode", None)
-        else:
-            spec["model_mode"] = "follow_active"
+    spec["model_mode"] = "follow_active"
 
-    if not draft.playbook_overrides:
-        spec.pop("playbook_overrides", None)
-    if not draft.allow_experimental_playbooks:
-        spec.pop("allow_experimental_playbooks", None)
-    if not draft.include_range_repricing:
-        spec.pop("include_range_repricing", None)
-    if not (is_v3 or is_quant_pure) and draft.veto_mode == "llm_veto":
-        spec.pop("veto_mode", None)
+    for dead_key in (
+        "playbook_overrides",
+        "allow_experimental_playbooks",
+        "include_range_repricing",
+        "dynamic_weight_enabled",
+        "veto_mode",
+        "rules",
+    ):
+        spec.pop(dead_key, None)
 
     spec["name"] = draft.name.strip()
-    spec["cadence_minutes"] = draft.cadence_minutes or 60
+    spec["cadence_minutes"] = draft.cadence_minutes or 30
     spec["exit_policy"] = draft.exit_policy or "managed"
 
     if draft.hypothesis:
@@ -236,7 +223,7 @@ def _prepare_strategy_frozen_spec(
     edition = get_edition()
     sp = dict(pkg.payload)
     imported_prompt: dict[str, Any] | None = None
-    if opts.import_embedded_prompt and isinstance(sp.get("embedded_prompt"), dict) and sp.get("mode") != QUANT_PURE_STRATEGY_MODE:
+    if opts.import_embedded_prompt and isinstance(sp.get("embedded_prompt"), dict):
         if persist_prompt:
             imported_prompt = _import_prompt_dict(
                 sp["embedded_prompt"],
@@ -251,7 +238,7 @@ def _prepare_strategy_frozen_spec(
             imported_prompt = p_copy
 
     imported_council: dict[str, Any] | None = None
-    if opts.import_embedded_council and isinstance(sp.get("embedded_council"), dict) and sp.get("mode") != QUANT_PURE_STRATEGY_MODE:
+    if opts.import_embedded_council and isinstance(sp.get("embedded_council"), dict):
         imported_council = _council_draft(sp["embedded_council"])
 
     prompt_instr = sp.get("prompt_instruction") if opts.import_embedded_prompt else None
@@ -269,27 +256,20 @@ def _prepare_strategy_frozen_spec(
 
     draft_fields: dict[str, Any] = {
         "name": (opts.name_override.strip() or str(sp.get("name") or pkg.metadata.name))[:80],
-        "mode": sp["mode"],
-        "schema_version": sp.get("schema_version") or sp["mode"],
+        "mode": ONLINE_STRATEGY_MODE,
+        "schema_version": ONLINE_STRATEGY_MODE,
         "cadence_minutes": sp.get("cadence_minutes"),
-        "exit_policy": sp.get("exit_policy"),
-        "entry_policy": sp.get("entry_policy") or "original",
+        "exit_policy": "managed",
         "position_handoff": sp.get("position_handoff") or "isolate_legacy",
-        "counter_4h_policy": sp.get("counter_4h_policy"),
+        "counter_4h_policy": "llm_decides",
         "wakeup_policy": sp.get("wakeup_policy"),
-        "rules": sp.get("rules"),
         "suite": sp.get("suite"),
         "prompt_profile_id": imported_prompt["id"] if imported_prompt else None,
         "prompt_mode": sp.get("prompt_mode"),
         "prompt_instruction": prompt_instr,
-        "model_mode": "follow_active" if sp["mode"] != QUANT_PURE_STRATEGY_MODE else None,
+        "model_mode": "follow_active",
         "hypothesis": sp.get("hypothesis") or pkg.metadata.summary or None,
         "risk_overrides": risk_overrides,
-        "playbook_overrides": sp.get("playbook_overrides"),
-        "allow_experimental_playbooks": bool(sp.get("allow_experimental_playbooks", False)),
-        "include_range_repricing": bool(sp.get("include_range_repricing", False)),
-        "dynamic_weight_enabled": bool(sp.get("dynamic_weight_enabled", False)),
-        "veto_mode": sp.get("veto_mode") or "llm_veto",
         "council_enabled": bool(sp.get("council_enabled", False)),
     }
     draft = OnlineStrategyDraft.model_validate(draft_fields)

@@ -189,22 +189,6 @@ def _tool_get_logs_and_audit(args: Dict[str, Any]) -> Dict[str, Any]:
     return res
 
 
-def _tool_inspect_parity_audit(args: Dict[str, Any]) -> Dict[str, Any]:
-    _ = args
-    report = _tr()._read_data_json("parity_audit_latest.json", None)
-    if not isinstance(report, dict) or not report:
-        return {
-            "ok": True,
-            "has_report": False,
-            "message": "尚未生成实盘↔回测一致性审计报告，可在策略工作台或定时任务中运行一次。",
-        }
-    return {
-        "ok": True,
-        "has_report": True,
-        **report,
-    }
-
-
 def _tool_inspect_llm_cost_breakdown(args: Dict[str, Any]) -> Dict[str, Any]:
     hours_raw = (args or {}).get("hours")
     hours: float | None = None
@@ -247,35 +231,21 @@ def _tool_inspect_evolution_and_shadow(args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _tool_inspect_feature_graduation(args: Dict[str, Any]) -> Dict[str, Any]:
-    run_golden = bool((args or {}).get("run_golden", False))
+    _ = args
     try:
         from astra_backend.feature_graduation import evaluate_feature_graduation
 
-        return {"ok": True, **evaluate_feature_graduation(run_golden=run_golden)}
+        return {"ok": True, **evaluate_feature_graduation()}
     except Exception as exc:
         return {"ok": False, "error": f"评估进阶能力毕业就绪度失败：{exc}"}
 
 
 def _tool_inspect_opportunity_funnel(args: Dict[str, Any]) -> Dict[str, Any]:
     _ = args
-    rep = _tr()._read_data_json("opportunity_funnel_latest.json", None)
-    if not isinstance(rep, dict) or not rep:
-        return {
-            "ok": True,
-            "has_report": False,
-            "message": "尚未生成 V3 机会漏斗快照；切换到 candidate_portfolio_v3 或 quant_pure 运行一轮决策后自动产生。",
-        }
-    return {"ok": True, "has_report": True, **rep}
+    from astra_backend.strategy_workbench import account_key
+    from astra_backend.trace.entry_funnel import entry_funnel
+    from astra_backend.trace_store import get_trace_store
 
-
-def _tool_inspect_playbook_scorecard(args: Dict[str, Any]) -> Dict[str, Any]:
-    _ = args
-    try:
-        from astra_backend.playbook_registry import compute_playbook_scorecards
-        from astra_backend.strategy_workbench import account_key
-
-        acct = account_key()
-        return {"ok": True, "account_scope": acct, **compute_playbook_scorecards(account_key=acct)}
-    except Exception as exc:
-        return {"ok": False, "error": f"读取 Playbook 记分牌失败：{exc}"}
+    acct = account_key()
+    return {"ok": True, "has_report": True, "account_scope": acct, **entry_funnel(get_trace_store(), acct)}
 

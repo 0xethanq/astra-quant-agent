@@ -53,12 +53,6 @@ ALLOWED_JOBS: dict[str, dict[str, Any]] = {
         "timeout": 180,
         "label": "每日战报生成",
     },
-    "parity_audit": {
-        "script": "audit_live_replay_parity.py",
-        "args": ["--hours", "24"],
-        "timeout": 180,
-        "label": "实盘↔回测一致性审计",
-    },
     "copilot_patrol": {
         "script": "copilot_patrol.py",
         "args": [],

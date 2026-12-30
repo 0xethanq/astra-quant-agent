@@ -35,18 +35,18 @@ function stripComments(text) {
     .replace(/(?<!:)\/\/[^\n]*/g, '');
 }
 
-test('router 与 nav 已注册 /admin/strategy 及 7 个标签页', () => {
+test('router 与 nav 已注册 /admin/strategy 及 5 个任务视图与历史兼容路径', () => {
   const router = readFileSync(path.join(SRC, 'router', 'admin.ts'), 'utf8');
   const nav = readFileSync(path.join(SRC, 'config', 'nav.ts'), 'utf8');
   assert.match(router, /path:\s*['"]strategy['"]/);
   assert.match(router, /name:\s*['"]admin-strategy['"]/);
-  for (const tab of ['factors', 'plaza', 'risk', 'council', 'prompt', 'evolution', 'schedule']) {
+  for (const tab of ['suites', 'research', 'publish', 'settings', 'factors', 'plaza', 'risk', 'council', 'prompt', 'evolution', 'schedule']) {
     assert.match(router, new RegExp(`path:\\s*['"]strategy/${tab}['"]`), `router/admin.ts 缺少 /admin/strategy/${tab}`);
   }
   assert.match(nav, /path:\s*['"]\/admin\/strategy['"]/);
 
   const page = readFileSync(path.join(SRC, 'views/admin/StrategyCenterPage.vue'), 'utf8');
-  for (const tab of ['factors', 'plaza', 'risk', 'council', 'prompt', 'evolution', 'schedule']) {
+  for (const tab of ['overview', 'suites', 'research', 'publish', 'settings', 'factors', 'risk', 'council', 'prompt', 'evolution', 'schedule']) {
     assert.ok(page.includes(`'${tab}'`), `StrategyCenterPage 缺少 ${tab} tab 定义`);
   }
 });
@@ -88,8 +88,8 @@ test('委员会整体和单席保存携带版本，演练保留结构化终审�
   assert.doesNotMatch(council, /String\(res\??\.brain_output/);
   const drawer = readFileSync(path.join(SRC, 'components/dashboard/RadarDrawer.vue'), 'utf8');
   assert.match(drawer, /arbitrator \?\? transcript.value\?\.cio/);
-  assert.match(drawer, /v3VetoReviews/);
-  for (const mode of ['debate', 'cross_examination', 'v3_veto_mode']) assert.ok(drawer.includes(mode));
+  assert.doesNotMatch(drawer, /v3VetoReviews/);
+  for (const mode of ['debate', 'cross_examination', 'standard']) assert.ok(drawer.includes(mode));
 });
 
 test('分享链接按版本定位，同一事件的后续澄清仍可查看', () => {

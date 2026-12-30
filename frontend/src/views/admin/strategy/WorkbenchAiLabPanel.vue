@@ -41,8 +41,9 @@ const activeJob = ref<AIAttributionJobDetail | null>(null);
 const labHistory = ref<AIAttributionJobSummary[]>([]);
 const labResult = ref<AIAttributionLabPayload | null>(null);
 const includeBlind = ref(true);
-const includeEntryOnly = ref(false);
-const runPlacebo = ref(true);
+const includeCouncil = ref(false);
+const includeBaseline = ref(false);
+const repeatTrials = ref(1);
 
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let pollToken = 0;
@@ -58,14 +59,23 @@ function stopPolling() {
 let generation = 0;
 onBeforeUnmount(() => { generation++; stopPolling(); });
 
-const liveForwardAi = computed(() => props.liveForwardAi?.account_key === props.state.account_scope
-  && props.liveForwardAi?.strategy_version_id === props.chosen?.id ? props.liveForwardAi : null);
-
-const isV3Candidate = computed(() => props.chosen?.mode === 'candidate_portfolio_v3');
-const forwardAi = computed<ForwardAIAttributionSummary | null>(
-  () => props.state.shadow?.candidate_version_id === props.chosen?.id && props.state.shadow?.account_key === props.state.account_scope
-    ? (props.state.shadow as (WorkbenchPayload['shadow'] & { forward_ai_attribution?: ForwardAIAttributionSummary | null }) | undefined)?.forward_ai_attribution || null : null,
+const liveForwardAi = computed(() =>
+  props.liveForwardAi?.account_key === props.state.account_scope
+  && props.liveForwardAi?.strategy_version_id === props.chosen?.id
+    ? props.liveForwardAi
+    : null,
 );
+
+const isPureAiCandidate = computed(() => props.chosen?.mode === 'llm_portfolio_v2');
+const hasCompareBaseline = computed(() => Boolean(props.compareId && props.compareId !== props.chosen?.id));
+
+const forwardAi = computed<ForwardAIAttributionSummary | null>(
+  () => props.state.shadow?.candidate_version_id === props.chosen?.id
+    && props.state.shadow?.account_key === props.state.account_scope
+    ? (props.state.shadow as (WorkbenchPayload['shadow'] & { forward_ai_attribution?: ForwardAIAttributionSummary | null }) | undefined)?.forward_ai_attribution || null
+    : null,
+);
+
 const primaryAttr = computed(() => {
   if (!labResult.value) return null;
   return labResult.value.attributions.ai_full || Object.values(labResult.value.attributions)[0] || null;
@@ -76,15 +86,17 @@ async function refreshLabHistory() {
   try {
     const res = await api<{ jobs: AIAttributionJobSummary[] }>(`${root}/ai-attribution/jobs`);
     if (current !== generation) return;
-    labHistory.value = (res.jobs || []).filter(job => job.account_scope === props.state.account_scope
-      && job.request?.version_id === props.chosen?.id);
+    labHistory.value = (res.jobs || []).filter(
+      (job) => job.account_scope === props.state.account_scope && job.request?.version_id === props.chosen?.id,
+    );
   } catch {
     if (current === generation) labHistory.value = [];
   }
 }
 
 function matches(detail: AIAttributionJobDetail) {
-  return detail.account_scope === props.state.account_scope && detail.request?.version_id === props.chosen?.id
+  return detail.account_scope === props.state.account_scope
+    && detail.request?.version_id === props.chosen?.id
     && (!detail.report || (detail.report.account_scope === props.state.account_scope && detail.report.version_id === props.chosen?.id));
 }
 
@@ -160,17 +172,24 @@ function parseSymbols(): string[] {
   return props.symbolsText.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
 }
 
-const labRequest = computed(() => ({
-  version_id: props.chosen?.id,
-  symbols: parseSymbols(),
-  start: props.start,
-  end: props.end,
-  use_calibrated_costs: props.useCalibratedCosts,
-  require_mark: props.requireMark,
-  modes: ['quant_baseline', 'ai_full', ...(includeEntryOnly.value ? ['ai_entry_only'] : []), ...(includeBlind.value ? ['blind_audit'] : [])],
-  run_placebo: runPlacebo.value,
-  placebo_trials: 15,
-}));
+const labRequest = computed(() => {
+  const useBase = includeBaseline.value && hasCompareBaseline.value;
+  const modes: string[] = ['ai_full'];
+  if (includeBlind.value) modes.push('blind_audit');
+  if (includeCouncil.value) modes.push('council');
+  if (useBase) modes.push('compare_baseline');
+  return {
+    version_id: props.chosen?.id,
+    ...(useBase ? { baseline_version_id: props.compareId } : {}),
+    symbols: parseSymbols(),
+    start: props.start,
+    end: props.end,
+    use_calibrated_costs: props.useCalibratedCosts,
+    require_mark: props.requireMark,
+    modes,
+    repeat_trials: repeatTrials.value,
+  };
+});
 
 watch([labRequest, () => props.compareId], () => { preflight.value = null; });
 watch([activeJob, labResult], ([job, result]) => {
@@ -182,20 +201,37 @@ async function runPreflight() {
   const current = generation;
   const request = labRequest.value;
   const compare = props.compareId;
-  const isLab = props.isSuperadmin && isV3Candidate.value;
+  const isLab = props.isSuperadmin && isPureAiCandidate.value;
   preflight.value = null;
   preflighting.value = true;
   try {
     const versionIds = compare && compare !== props.chosen.id ? [props.chosen.id, compare] : [props.chosen.id];
-    const result = await api<ReplayPreflightPayload>(isLab ? `${root}/ai-attribution/preflight` : `${root}/replay/preflight`, {
-      method: 'POST',
-      body: JSON.stringify(isLab ? request : {
-        version_ids: versionIds, symbols: request.symbols, start: request.start, end: request.end,
-        use_calibrated_costs: request.use_calibrated_costs, require_mark: request.require_mark,
-      }),
-    });
-    if (current === generation && request === labRequest.value && compare === props.compareId
-        && result.account_scope === props.state.account_scope) preflight.value = result;
+    const result = await api<ReplayPreflightPayload>(
+      isLab ? `${root}/ai-attribution/preflight` : `${root}/replay/preflight`,
+      {
+        method: 'POST',
+        body: JSON.stringify(
+          isLab
+            ? request
+            : {
+                version_ids: versionIds,
+                symbols: request.symbols,
+                start: request.start,
+                end: request.end,
+                use_calibrated_costs: request.use_calibrated_costs,
+                require_mark: request.require_mark,
+              },
+        ),
+      },
+    );
+    if (
+      current === generation
+      && request === labRequest.value
+      && compare === props.compareId
+      && result.account_scope === props.state.account_scope
+    ) {
+      preflight.value = result;
+    }
   } catch (err) {
     toast.err(t('admin.strategy.actionFailed', undefined, { msg: err instanceof Error ? err.message : String(err) }));
   } finally {
@@ -211,8 +247,11 @@ async function runAttributionLab() {
   const confirmed = await ask({
     title: t('admin.strategy.aiLabRunBtn'),
     desc: t('admin.strategy.aiLabBudgetConfirm', undefined, {
-      calls: estimate.total_estimated_calls, tokens: estimate.total_estimated_tokens, cost: estimate.total_estimated_cost_usd,
-      maxCalls: estimate.budget_limits.max_llm_calls, maxTokens: estimate.budget_limits.max_total_tokens,
+      calls: estimate.total_estimated_calls,
+      tokens: estimate.total_estimated_tokens,
+      cost: estimate.total_estimated_cost_usd,
+      maxCalls: estimate.budget_limits.max_llm_calls,
+      maxTokens: estimate.budget_limits.max_total_tokens,
       maxCost: estimate.budget_limits.max_cost_usd,
     }),
   });
@@ -265,18 +304,24 @@ async function runAttributionLab() {
       >
         {{ t('admin.strategy.aiLabPreflightBtn') }}
       </button>
-      <template v-if="isSuperadmin && isV3Candidate">
+      <template v-if="isSuperadmin && isPureAiCandidate">
         <label class="ailab-check">
           <input v-model="includeBlind" type="checkbox" />
           <span>{{ t('admin.strategy.aiLabIncludeBlind') }}</span>
         </label>
         <label class="ailab-check">
-          <input v-model="includeEntryOnly" type="checkbox" />
-          <span>{{ t('admin.strategy.aiLabIncludeEntryOnly') }}</span>
+          <input v-model="includeCouncil" type="checkbox" />
+          <span>{{ t('admin.strategy.aiLabIncludeCouncil') }}</span>
+        </label>
+        <label v-if="hasCompareBaseline" class="ailab-check">
+          <input v-model="includeBaseline" type="checkbox" />
+          <span>{{ t('admin.strategy.aiLabCompareBaseline') }}</span>
         </label>
         <label class="ailab-check">
-          <input v-model="runPlacebo" type="checkbox" />
-          <span>{{ t('admin.strategy.aiLabRunPlacebo') }}</span>
+          <span>{{ t('admin.strategy.aiLabRepeatTrials') }}</span>
+          <select v-model.number="repeatTrials" class="field ailab-select" :aria-label="t('admin.strategy.aiLabRepeatTrials')">
+            <option v-for="n in [1, 2, 3, 5]" :key="n" :value="n">{{ n }}x</option>
+          </select>
         </label>
         <button
           type="button"
@@ -316,8 +361,7 @@ async function runAttributionLab() {
             <tr>
               <th scope="col">Version</th>
               <th scope="col">Model</th>
-              <th scope="col">Eligible / Total</th>
-              <th scope="col">Idle %</th>
+              <th scope="col">Windows</th>
               <th scope="col">Est. Calls</th>
               <th scope="col">Est. Cost (USD)</th>
             </tr>
@@ -326,11 +370,10 @@ async function runAttributionLab() {
             <tr v-for="arm in preflight.arms" :key="arm.version_id + arm.name">
               <td>{{ arm.name }}</td>
               <td>
-                {{ arm.model || 'deterministic' }}
+                {{ arm.model || 'active' }}
                 <span v-if="arm.council_seats_count" class="badge">x{{ arm.council_seats_count }} seats</span>
               </td>
-              <td>{{ arm.eligible_windows }} / {{ arm.theoretical_windows }}</td>
-              <td>{{ arm.zero_token_idle_pct }}%</td>
+              <td>{{ arm.theoretical_windows }}</td>
               <td>{{ arm.estimated_calls_upper }}</td>
               <td>${{ arm.estimated_cost_usd }}</td>
             </tr>
@@ -349,11 +392,11 @@ async function runAttributionLab() {
           <thead>
             <tr>
               <th scope="col">Arm</th>
+              <th scope="col">Net PnL</th>
               <th scope="col">Gross Δ</th>
               <th scope="col">{{ t('admin.strategy.aiLabCostPair') }}</th>
               <th scope="col">Net AI Value</th>
               <th scope="col">{{ t('admin.strategy.aiLabBreakEven') }}</th>
-              <th scope="col">{{ t('admin.strategy.aiLabPlaceboRank') }}</th>
               <th scope="col">95% CI</th>
               <th scope="col">Coverage</th>
             </tr>
@@ -361,11 +404,11 @@ async function runAttributionLab() {
           <tbody>
             <tr v-for="row in labResult.cost_efficiency_frontier" :key="row.arm">
               <td>{{ row.arm }}</td>
+              <td>{{ row.arm_net_pnl_usdt ?? '—' }} U</td>
               <td>{{ row.gross_ai_delta_usdt }} U</td>
               <td>${{ row.actual_llm_cost_usd }} / {{ row.replay_equivalent_cost_usd ?? '—' }}</td>
               <td><strong>{{ row.usable ? row.net_ai_value_usdt + ' U' : t('admin.strategy.aiLabUnusable') }}</strong></td>
               <td>{{ row.usable && row.break_even_equity_usdt ? `$${row.break_even_equity_usdt}` : '—' }}</td>
-              <td>{{ row.usable && row.ai_vs_placebo_percentile != null ? `P${row.ai_vs_placebo_percentile}` : '—' }}</td>
               <td>{{ !row.usable ? '—' : row.ci95_significant ? 'SIG' : 'NS' }}</td>
               <td>{{ row.inference_coverage_pct == null ? '—' : row.inference_coverage_pct + '%' }}</td>
             </tr>
@@ -373,20 +416,11 @@ async function runAttributionLab() {
         </table>
       </div>
 
-      <p v-if="activeJob && primaryAttr?.usable">{{ t('admin.strategy.reviewLab', undefined, { job: activeJob.id.slice(0, 8), net: primaryAttr.net_ai_value_usdt, cost: primaryAttr.waterfall.actual_llm_cost_usd }) }}</p>
-      <div v-if="primaryAttr" class="ailab-grid mono num">
-        <div>
-          <small>{{ t('admin.strategy.aiLabWaterfallTitle') }}</small>
-          <div>Baseline: {{ primaryAttr.waterfall.baseline_net_pnl_usdt }} U</div>
-          <div>Veto Direct: {{ primaryAttr.waterfall.veto_direct_usdt }} U (TP {{ primaryAttr.veto_confusion_matrix.tp_avoided_loss_count }} / FP {{ primaryAttr.veto_confusion_matrix.fp_missed_profit_count }})</div>
-          <div>Reduce Direct: {{ primaryAttr.waterfall.reduce_direct_usdt }} U</div>
-          <div>{{ t('admin.strategy.aiLabExit') }} {{ primaryAttr.waterfall.position_mgmt_direct_usdt }} U</div>
-          <div>Slot Cascade: {{ primaryAttr.waterfall.slot_equity_cascade_usdt }} U</div>
-          <div>{{ t('admin.strategy.aiLabUnmatched') }} {{ primaryAttr.waterfall.unmatched_baseline_usdt ?? '—' }} U</div>
-          <div>{{ t('admin.strategy.aiLabOther') }} {{ primaryAttr.waterfall.open_and_other_usdt ?? '—' }} U</div>
-          <div>{{ t('admin.strategy.aiLabFailClosed') }} {{ primaryAttr.waterfall.fail_closed_usdt ?? '—' }} U</div>
-          <div>Residual: {{ primaryAttr.waterfall.conservation_residual_usdt }} U</div>
-        </div>
+      <p v-if="activeJob && primaryAttr?.usable">
+        {{ t('admin.strategy.reviewLab', undefined, { job: activeJob.id.slice(0, 8), net: primaryAttr.net_ai_value_usdt, cost: primaryAttr.actual_llm_cost_usd }) }}
+      </p>
+
+      <div class="ailab-grid mono num">
         <div v-if="labResult.blind_audit">
           <small>{{ t('admin.strategy.aiLabBlindFlip') }}</small>
           <div v-if="!labResult.blind_audit.compared_reviews">{{ t('admin.strategy.aiLabNoPairs') }}</div>
@@ -395,6 +429,16 @@ async function runAttributionLab() {
           <span v-if="labResult.blind_audit.compared_reviews" class="badge" :class="labResult.blind_audit.contamination_warning ? 'badge-down' : 'badge-up'">
             {{ labResult.blind_audit.contamination_warning ? t('admin.strategy.aiLabRisk') : t('admin.strategy.aiLabNoWarning') }}
           </span>
+        </div>
+        <div v-if="primaryAttr?.repeat_stability">
+          <small>{{ t('admin.strategy.aiLabRepeatStability') }}</small>
+          <div>Trials: {{ primaryAttr.repeat_stability.trials }}</div>
+          <div>Median: {{ primaryAttr.repeat_stability.return_median_pct ?? '—' }}% · Std: {{ primaryAttr.repeat_stability.return_std_pct ?? '—' }}%</div>
+        </div>
+        <div v-if="primaryAttr?.cutoff_exposure?.cutoff_date">
+          <small>{{ t('admin.strategy.aiLabCutoffTitle') }} ({{ primaryAttr.cutoff_exposure.cutoff_date }})</small>
+          <div>In-Cutoff: {{ primaryAttr.cutoff_exposure.in_cutoff?.trades ?? 0 }} ({{ primaryAttr.cutoff_exposure.in_cutoff?.net_pnl_usdt ?? '0.00' }} U)</div>
+          <div>Post-Cutoff: {{ primaryAttr.cutoff_exposure.post_cutoff?.trades ?? 0 }} ({{ primaryAttr.cutoff_exposure.post_cutoff?.net_pnl_usdt ?? '0.00' }} U)</div>
         </div>
       </div>
     </div>
@@ -412,8 +456,8 @@ async function runAttributionLab() {
           <div>{{ liveForwardAi.settled_tracks_count }} / {{ liveForwardAi.open_tracks_count }}</div>
         </div>
         <div>
-          <small>Veto TP / FP (Precision)</small>
-          <div>{{ liveForwardAi.veto_tp_avoided_loss_count ?? 0 }} / {{ liveForwardAi.veto_fp_missed_profit_count ?? 0 }} ({{ liveForwardAi.veto_precision_pct ?? '—' }}%)</div>
+          <small>Early Exit / Reduce</small>
+          <div>{{ liveForwardAi.early_exit_count ?? 0 }} ({{ liveForwardAi.early_exit_net_impact_usdt ?? '0.00' }} U) / {{ liveForwardAi.reduce_count ?? 0 }} ({{ liveForwardAi.reduce_net_impact_usdt ?? '0.00' }} U)</div>
         </div>
         <div>
           <small>Gross / API Cost / Net</small>
@@ -440,8 +484,8 @@ async function runAttributionLab() {
           <div>{{ forwardAi.settled_tracks_count }} / {{ forwardAi.open_tracks_count }}</div>
         </div>
         <div>
-          <small>Veto TP / FP (Precision)</small>
-          <div>{{ forwardAi.veto_tp_avoided_loss_count ?? 0 }} / {{ forwardAi.veto_fp_missed_profit_count ?? 0 }} ({{ forwardAi.veto_precision_pct ?? '—' }}%)</div>
+          <small>Early Exit / Reduce</small>
+          <div>{{ forwardAi.early_exit_count ?? 0 }} ({{ forwardAi.early_exit_net_impact_usdt ?? '0.00' }} U) / {{ forwardAi.reduce_count ?? 0 }} ({{ forwardAi.reduce_net_impact_usdt ?? '0.00' }} U)</div>
         </div>
         <div>
           <small>Gross / API Cost / Net</small>
@@ -463,6 +507,7 @@ async function runAttributionLab() {
 .ailab-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
 .ailab-history { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
 .ailab-check { display: inline-flex; align-items: center; gap: .35rem; font-size: .85rem; }
+.ailab-select { width: auto; min-width: 4.2rem; padding: .2rem .4rem; font-size: .8rem; }
 .ailab-card { display: grid; gap: .6rem; padding: .85rem; border: 1px solid var(--ds-color-border-subtle); border-radius: var(--r-ctl); }
 .ailab-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .75rem; }
 .ailab-table-wrap { overflow-x: auto; }

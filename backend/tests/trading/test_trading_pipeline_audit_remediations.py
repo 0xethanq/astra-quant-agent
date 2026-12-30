@@ -15,21 +15,6 @@ if str(BACKEND_DIR) not in sys.path:
 
 
 class TradingPipelineAuditRemediationsTest(unittest.TestCase):
-    def test_v3_veto_parser_accepts_candidate_id_and_string_conflicts(self):
-        from scripts.brain.veto import parse_v3_veto_response
-
-        cands = [{"candidate_id": "cand_btc_1", "inst_id": "BTC-USDT-SWAP"}]
-        raw = {
-            "macro_assessment": "ok",
-            "veto_reviews": {"cand_btc_1": {"verdict": "APPROVE", "reason": "aligned"}},
-            "position_reviews": {"BTC": {"verdict": "REDUCE_PARTIAL", "reduce_pct": 0.5, "reason": "trim"}},
-            "regime_conflicts": ["BTC 1H overextended"],
-        }
-        parsed = parse_v3_veto_response(raw, cands, fail_closed=True)
-        self.assertEqual(parsed["veto_reviews"]["BTC-USDT-SWAP"]["verdict"], "APPROVE")
-        self.assertEqual(parsed["position_reviews"]["BTC-USDT-SWAP"]["verdict"], "REDUCE_PARTIAL")
-        self.assertEqual(parsed["regime_conflicts"], [{"note": "BTC 1H overextended"}])
-
     def test_load_entry_watches_survives_corrupted_cache(self):
         from scripts.brain.entry_watches import load_entry_watches
 

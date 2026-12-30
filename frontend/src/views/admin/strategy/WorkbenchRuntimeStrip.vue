@@ -1,12 +1,30 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { useI18n } from '../../../composables/useI18n';
 import type { RuntimeDiagnosticsPayload } from './workbenchLogic';
 
-defineProps<{
+const props = defineProps<{
   runtimeDiag: RuntimeDiagnosticsPayload;
 }>();
 
 const { t } = useI18n();
+
+const stageOrder = computed(() =>
+  props.runtimeDiag.stage_taxonomy?.length
+    ? props.runtimeDiag.stage_taxonomy
+    : [
+        'data_unavailable',
+        'ai_fail_closed',
+        'ai_wait',
+        'geometry_invalid',
+        'capital_guard_rejected',
+        'execution_quote_rejected',
+        'order_unfilled_or_ambiguous',
+        'filled',
+      ],
+);
+
+const stageCounts = computed(() => props.runtimeDiag.stage_counts || {});
 </script>
 
 <template>
@@ -26,8 +44,24 @@ const { t } = useI18n();
       >
         Live AI Net {{ runtimeDiag.live_forward_ai_attribution.net_ai_value_usdt }} U
       </span>
+      <span v-if="runtimeDiag.anomalies?.length" class="badge badge-down mono">
+        {{ runtimeDiag.anomalies.join(' · ') }}
+      </span>
     </summary>
+
     <p class="rt-muted">{{ runtimeDiag.recovery_guidance }}</p>
+
+    <div class="rt-stages mono num" :aria-label="t('admin.strategy.diagStagesTitle')">
+      <span
+        v-for="st in stageOrder"
+        :key="st"
+        class="badge"
+        :class="st === 'filled' ? 'badge-up' : ((st === 'ai_fail_closed' || st === 'data_unavailable') && (stageCounts[st] || 0) > 0 ? 'badge-down' : '')"
+      >
+        {{ t(`admin.strategy.diagStage.${st}`) }}: {{ stageCounts[st] ?? 0 }}
+      </span>
+    </div>
+
     <div v-if="runtimeDiag.chains.length" class="rt-table-wrap">
       <table class="table mono num" :aria-label="t('admin.strategy.runtimeConfirmTitle')">
         <thead>
@@ -36,18 +70,21 @@ const { t } = useI18n();
             <th scope="col">Version</th>
             <th scope="col">Symbol</th>
             <th scope="col">Action</th>
-            <th scope="col">Stage</th>
-            <th scope="col">Position</th>
+            <th scope="col">{{ t('admin.strategy.diagFirstStageCol') }}</th>
+            <th scope="col">Position UID</th>
           </tr>
         </thead>
         <tbody>
-          <template v-for="cyc in runtimeDiag.chains.slice(0, 5)" :key="cyc.cycle_id">
-            <tr v-for="it in cyc.items.slice(0, 5)" :key="it.intent_id">
+          <template v-for="cyc in runtimeDiag.chains.slice(0, 6)" :key="cyc.cycle_id">
+            <tr v-for="it in cyc.items.slice(0, 6)" :key="it.intent_id">
               <td>{{ cyc.cycle_id.slice(0, 12) }}</td>
               <td>{{ cyc.strategy_version_id.slice(0, 8) }}</td>
               <td>{{ it.inst_id || '—' }}</td>
               <td>{{ it.action || 'WAIT' }}</td>
-              <td>{{ it.first_divergence_stage }}<span v-if="it.reject_code"> ({{ it.reject_code }})</span></td>
+              <td>
+                {{ t(`admin.strategy.diagStage.${it.first_divergence_stage}`) }}
+                <span v-if="it.reject_code"> ({{ it.reject_code }})</span>
+              </td>
               <td>{{ it.position_uids.join(', ') || '—' }}</td>
             </tr>
           </template>
@@ -61,5 +98,6 @@ const { t } = useI18n();
 .rt-box { grid-column: 1 / -1; }
 .rt-summary { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; cursor: pointer; }
 .rt-muted { margin: .4rem 0; font-size: var(--text-xs); color: var(--ds-color-text-description); }
+.rt-stages { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: .5rem; }
 .rt-table-wrap { overflow-x: auto; }
 </style>

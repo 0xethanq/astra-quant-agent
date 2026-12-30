@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -20,6 +21,7 @@ from astra_backend.council_manager import (
     CouncilConfigChanged, get_preset_suites, load_council_config, save_council_config, strategy_council_enabled,
 )
 from astra_backend.dependencies import require_admin_header, require_superadmin
+from astra_backend.editions import get_edition
 from astra_backend.evolution_config import load_evolution_config, save_evolution_config
 from astra_backend.job_runner import (
     JobAlreadyRunningError,
@@ -167,10 +169,29 @@ def get_control_plane_state(
     except Exception as exc:
         logging.getLogger(__name__).warning("Failed to read memory view for control_plane: %s", exc)
 
+    acct_scope = str(workbench.get("account_scope") or "")
+    scope_parts = acct_scope.split(":", 2)
+    masked_tail = (
+        f"****{scope_parts[2][-4:]}"
+        if len(scope_parts) >= 3 and len(scope_parts[2]) > 4
+        else (scope_parts[2] if len(scope_parts) >= 3 else "")
+    )
+    active_strat = workbench.get("active_strategy") if isinstance(workbench.get("active_strategy"), dict) else {}
+    shell_context = {
+        "venue": get_edition().venue,
+        "environment": "demo" if settings.okx_simulated else "live",
+        "account_scope": acct_scope,
+        "masked_account": f"{scope_parts[0]}:{scope_parts[1]}:{masked_tail}" if len(scope_parts) >= 3 else acct_scope,
+        "active_version_id": active_strat.get("id"),
+        "active_version_name": active_strat.get("name") or "默认内置 AI",
+        "last_sync_at_ms": int(time.time() * 1000),
+    }
+
     return {
         "trading_paused": bool(getattr(settings, "trading_paused", False)),
         "environment": "demo" if settings.okx_simulated else "live",
         "timezone": get_business_timezone_name(),
+        "shell_context": shell_context,
         "risk": {
             "active_suite_id": _active_suite_id(r_values),
             "order_mode": resolve_order_mode("limit"),

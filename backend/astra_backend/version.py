@@ -10,9 +10,9 @@ from pathlib import Path
 
 _logger = logging.getLogger(__name__)
 
-__version__ = "1.7.2"
+__version__ = "2.0.0"
 APP_VERSION = f"v{__version__}"
-APP_EPOCH = 1
+APP_EPOCH = 2
 APP_RELEASE_STAGE = "GA"
 LEGACY_TEST_VERSIONS = "v7.0.0-v9.5.0-beta"
 APP_NAME = "AstraQuant"

@@ -88,13 +88,13 @@ council → policy → prompts；路由表对拍门 `tests/trading/test_strategy
 
 | 域 | 模块 |
 |---|---|
-| 交易执行 | `okx_trade_service.py`、`okx_client.py`、`okx_broker.py`、`broker_attribution.py`、`close_intent.py`、`risk_reservation.py`、`exchanges/`、`execution/`、`sandbox/`（含 `adapter.py` / `replay.py` / `data_warehouse.py` / `golden_scenarios.py`） |
+| 交易执行 | `okx_trade_service.py`、`okx_client.py`、`okx_broker.py`、`broker_attribution.py`、`close_intent.py`、`risk_reservation.py`、`exchanges/`、`execution/`、`sandbox/`（含 `adapter.py` / `replay.py` / `data_warehouse.py`） |
 | 风控与安全 | `risk_config.py`（schema 与预设拆在 `risk_config_schema.py`）、`net_security.py`、`login_guard.py`、`client_ip.py`、`admin_auth.py`、`redact.py` |
 | 通知与外部通道 | `notifications.py`、`qq_bind.py`、`qq_gateway_daemon.py` |
 | 审计与备份 | `audit.py`、`backup_store.py`、`backup_secrets.py`、`file_locks.py` |
 | 组合与账户 | `portfolio_aggregator.py`、`account_baseline.py`、`evolution_config.py`、`plaza_share.py` |
 | 提示词 | `prompt_views.py`、`dashboard_payload/prompts*` |
-| 策略工作台 | `strategy_workbench.py`（套件版本冻结、加权因子和委托限制在 `strategy_suite.py`，策略草案模型与校验契约在 `strategy_models.py`，账户风控覆盖与生命周期上下文在 `strategy_workbench_risk.py`，服务端完整克隆与有效设置视图在 `strategy_clone.py`）保存策略版本及账户生效状态，`strategy_review.py` 汇总版本差异、同账户回放与影子运行证据，`strategy_replay.py` 回放历史行情（门面，核心实现在 `replay/`），`strategy_replay_jobs.py` 管理回测任务与结果，`shadow_runner.py`（单轮策略评估拆在 `shadow_evaluation.py`，影子风控与虚拟账本汇总在 `shadow_report.py`）在隔离虚拟沙箱账户上实时并行评估单个候选策略并生成前瞻对比报告，`parity_audit.py` 每日重放实盘决策快照核查意图与几何/滑点口径漂移，`feature_graduation.py` 基于本机台账/回放/影子与黄金压力场景评估 4 项默认关闭能力的毕业就绪度，`playbook_registry.py` 管理 Playbook 战法生命周期、贝叶斯记分牌与经验晋升门禁 |
+| 策略工作台 | `strategy_workbench.py`（套件版本冻结、加权因子和委托限制在 `strategy_suite.py`，策略草案模型与校验契约在 `strategy_models.py`，账户风控覆盖与生命周期上下文在 `strategy_workbench_risk.py`，服务端完整克隆与有效设置视图在 `strategy_clone.py`）保存策略版本及账户生效状态，`strategy_review.py` 汇总版本差异、同账户回放、持仓交接预检与影子运行证据，`strategy_replay.py` 回放历史行情（门面，核心实现在 `replay/`），`strategy_replay_jobs.py` 管理回测任务与结果，`shadow_runner.py`（单轮策略评估拆在 `shadow_evaluation.py`，影子风控与虚拟账本汇总在 `shadow_report.py`）在隔离虚拟沙箱账户上实时并行评估单个候选策略并生成前瞻对比报告，`feature_graduation.py` 基于本机台账/回放/影子评估 4 项默认关闭能力的毕业就绪度 |
 | 通用 | `time_utils.py`、`i18n.py`（语言无关错误码 + `Accept-Language`/`ASTRA_LOCALE` 解析）、`math_utils.py`、`schemas.py`、`schedule_store.py`、`trading_session_store.py`（交易时段配置的读写；判定纯函数在 `scripts/trader/session.py`）、`job_runner.py`（后台控制面受控脚本异步执行器） |
 | 可观测性 | `metrics.py`（Prometheus 文本 exposition 的唯一渲染点；各域采集器拆在 `metrics_collectors.py`；路由薄壳在 `routers/system/` 的 `health.py::admin_metrics`）、`ops_alerts.py`（进程内原生 SLO 告警评估器与 Alertmanager Webhook 桥接）、`trace_store.py`（全链路决策→订单→持仓生命周期归因门面，仓储拆在 `trace/`） |
 

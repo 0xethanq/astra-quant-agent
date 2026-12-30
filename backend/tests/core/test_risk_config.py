@@ -282,28 +282,41 @@ class AuditRiskConsistencyTests(unittest.TestCase):
             self.assertTrue(report["ok"], f"Suite {suite['id']} failed audit: {report['issues']}")
             self.assertGreater(report["theoretical_max_rr"], values["ASTRA_MIN_RISK_REWARD"])
 
-    def test_deadlock_configuration_reports_critical_conflict(self):
-        deadlock_vals = dict(RC.suite_values("balanced"))
-        deadlock_vals.update({
+    def test_ai_only_audit_enforces_capital_invariants_and_ignores_retired_rr_deadlock(self):
+        advisory_vals = dict(RC.suite_values("balanced"))
+        advisory_vals.update({
             "ASTRA_STOP_LOSS_ATR_MULT": 2.0,
             "ASTRA_MAX_TAKE_PROFIT_ATR": 3.5,
             "ASTRA_MIN_RISK_REWARD": 2.0,
+            "ASTRA_SCALE_OUT_TRIGGER_ATR": 1.4,
         })
-        report = RC.audit_risk_consistency(deadlock_vals)
-        self.assertFalse(report["ok"])
-        self.assertEqual(report["status"], "critical")
-        codes = {item["code"] for item in report["issues"]}
-        self.assertIn("SL_TP_RR_DEADLOCK", codes)
+        report = RC.audit_risk_consistency(advisory_vals, order_mode="smart")
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["execution_model"], "ai_only")
+        self.assertEqual(report["status"], "healthy")
 
-    def test_scale_out_before_sl_warns_below_safety_ratio_and_clears_at_default(self):
-        balanced = dict(RC.suite_values("balanced"))
-        ok_report = RC.audit_risk_consistency(balanced, order_mode="smart")
-        self.assertEqual(ok_report["status"], "healthy")
+        inverted_lev = {**RC.suite_values("balanced"), "ASTRA_MIN_LEVERAGE": 8.0, "ASTRA_MAX_LEVERAGE": 4.0}
+        crit_report = RC.audit_risk_consistency(inverted_lev, order_mode="smart")
+        self.assertFalse(crit_report["ok"])
+        self.assertEqual(crit_report["status"], "critical")
+        self.assertIn("LEVERAGE_RANGE_INVERTED", {item["code"] for item in crit_report["issues"]})
 
-        too_early = {**balanced, "ASTRA_SCALE_OUT_TRIGGER_ATR": 1.4}
-        warn_report = RC.audit_risk_consistency(too_early, order_mode="smart")
-        codes = {item["code"] for item in warn_report["issues"]}
-        self.assertIn("SCALE_OUT_BEFORE_SL", codes)
+        corr_warn = {**RC.suite_values("balanced"), "ASTRA_MAX_PORTFOLIO_OPEN_RISK_R": 2.0, "ASTRA_MAX_CORRELATED_RISK_R": 3.0}
+        warn_report = RC.audit_risk_consistency(corr_warn, order_mode="smart")
+        self.assertTrue(warn_report["ok"])
+        self.assertEqual(warn_report["status"], "warning")
+        self.assertIn("CORRELATED_RISK_EXCEEDS_OPEN_RISK", {item["code"] for item in warn_report["issues"]})
+
+    def test_schema_marks_enforced_vs_advisory_parameters(self):
+        sc = RC.schema()
+        self.assertEqual(sc["execution_model"], "ai_only")
+        by_key = {p["key"]: p["enforcement"] for p in sc["params"]}
+        self.assertEqual(by_key["ASTRA_MAX_LEVERAGE"], "enforced")
+        self.assertEqual(by_key["ASTRA_DAILY_LOSS_EQUITY_RATIO"], "enforced")
+        self.assertEqual(by_key["ASTRA_STOP_COOLDOWN_MINUTES"], "enforced")
+        self.assertEqual(by_key["ASTRA_MIN_RISK_REWARD"], "advisory")
+        self.assertEqual(by_key["ASTRA_MIN_ENTRY_CONFIDENCE"], "advisory")
+        self.assertEqual(by_key["ASTRA_TIME_STOP_HOURS"], "advisory")
 
 
 if __name__ == "__main__":

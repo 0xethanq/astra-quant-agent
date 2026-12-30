@@ -32,7 +32,7 @@ export const enRadar = {
     global: 'Council default',
     latest: 'Latest cycle',
     debate: 'Adversarial debate',
-    veto: 'V3 risk review',
+    veto: 'Model review',
     budget: 'Budget limit · CIO only',
     title: 'Model Council',
     desc: 'Multi-model council and aggregation config',
@@ -155,7 +155,7 @@ export const enRadar = {
   seatsIndependent: 'Independent model proposals',
   statusDegraded: 'Fallback',
   viewReasoning: 'View reasoning',
-  v3ReviewsTitle: 'V3 Candidate Risk Reviews',
+  v3ReviewsTitle: 'Candidate Review Details',
   v3Verdict: {
     approve: 'Approve',
     halve: 'Halve Risk',

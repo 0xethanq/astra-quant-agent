@@ -114,3 +114,11 @@ cd ..
 | `8080` 端口 404 / 白屏 | 未构建 `frontend/dist` | 执行 `cd frontend && npm ci && npm run build` |
 | 后端启动显示 `NOT READY` | 未配置完整交易所 API 凭据，触发 Fail-Closed 保护 | 在 `/admin/security` 配置当前环境（`LIVE` / `DEMO`）对应的 API 凭据；公开行情查询不受影响 |
 | 交易所鉴权签名失败 | 宿主机时钟漂移 | 启用 NTP 对时（`timedatectl` / `chronyc tracking`） |
+
+---
+
+## 4. 从 v1.7.x / v1.8.0 升级至 v2.0.0（及安全回滚说明）
+
+- **平滑升级零停机风险**：AstraQuant 2.0.0 统一在线与回放为纯 AI 自主决策引擎，并硬删旧版量化/否决/Playbook/安慰剂/黄金场景/对账模块；已有服务器上保存的 `strategy_versions.json`、`astra_trace.db` 与 `astra_secrets.enc` 无需手工迁移，启动时可兼容读取历史归档版本，且绝不会自动平仓在途持仓。
+- **内置套件变更**：套件中心已更新为 3 套纯 AI 套件（`ai-portfolio-core` / `ai-portfolio-swing-4h` / `ai-portfolio-momentum`），导入后默认停用，需经回放与在途持仓交接预检后人工发布。
+- **版本回滚须知**：后台「发布与历史」支持一键回滚至上一生效版本或默认内置策略；回滚仅切换版本指针，不会撤销已成交订单或自动平仓在途持仓。

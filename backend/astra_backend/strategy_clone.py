@@ -1,4 +1,4 @@
-"""Server-side full candidate cloning and effective settings inspection (Task 04)."""
+"""Server-side full candidate cloning and effective settings inspection (Pure AI 2.0)."""
 from __future__ import annotations
 
 import copy
@@ -7,8 +7,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from astra_backend import risk_config
-from astra_backend.playbook_registry import effective_playbook_policy
-from astra_backend.strategy_models import Rules, SuitePolicy
+from astra_backend.risk_config_schema import ADVISORY_RISK_KEYS
+from astra_backend.strategy_models import ONLINE_STRATEGY_MODE, SuitePolicy
 from astra_backend.strategy_suite import freeze_suite
 from astra_backend.strategy_workbench import get_version, public_version, save_version
 from astra_backend.strategy_workbench_risk import (
@@ -22,33 +22,26 @@ from astra_backend.strategy_workbench_risk import (
 
 
 class CloneCandidateRequest(BaseModel):
-    """Clone an existing strategy version server-side, applying only explicitly declared overrides."""
+    """Clone an existing AI strategy version server-side, applying only explicitly declared overrides."""
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     parent_version_id: str = Field(min_length=1, max_length=128)
     name: str = Field(min_length=1, max_length=80)
     hypothesis: str | None = Field(default=None, max_length=500)
-    cadence_minutes: int | None = Field(default=None, ge=15, le=240)
-    exit_policy: Literal["chandelier", "managed"] | None = None
-    entry_policy: Literal["original", "trend_guard_v1", "dual_enhanced_v1"] | None = None
+    cadence_minutes: Literal[15, 30, 60, 120, 240] | None = None
     position_handoff: Literal["isolate_legacy", "adopt_existing"] | None = None
-    counter_4h_policy: Literal["llm_decides", "strict_4h"] | None = None
-    veto_mode: Literal["llm_veto", "council_veto", "deterministic"] | None = None
     council_enabled: bool | None = None
     prompt_instruction: str | None = Field(default=None, max_length=8000)
-    include_range_repricing: bool | None = None
-    allow_experimental_playbooks: bool | None = None
-    dynamic_weight_enabled: bool | None = None
     risk_overrides: dict[str, float | int] | None = None
-    playbook_overrides: dict[str, Literal["ACTIVE", "CANARY", "SHADOW_ONLY", "DISABLED"]] | None = None
-    rules: Rules | None = None
     suite: SuitePolicy | None = None
 
 
 def clone_strategy_version(payload: CloneCandidateRequest) -> dict[str, Any]:
     """Clone a parent strategy version on the server without dropping hidden/suite fields."""
     parent = get_version(payload.parent_version_id)
+    if parent.get("mode") != ONLINE_STRATEGY_MODE:
+        raise ValueError("Only AI strategy versions can be cloned.")
     spec = copy.deepcopy(parent)
     for volatile_key in ("id", "created_at", "source_meta", "read_only_benchmark"):
         spec.pop(volatile_key, None)
@@ -63,19 +56,7 @@ def clone_strategy_version(payload: CloneCandidateRequest) -> dict[str, Any]:
             spec.pop("hypothesis", None)
 
     provided = payload.model_fields_set
-    direct_fields = (
-        "cadence_minutes",
-        "exit_policy",
-        "entry_policy",
-        "position_handoff",
-        "counter_4h_policy",
-        "veto_mode",
-        "council_enabled",
-        "include_range_repricing",
-        "allow_experimental_playbooks",
-        "dynamic_weight_enabled",
-    )
-    for field_name in direct_fields:
+    for field_name in ("cadence_minutes", "position_handoff", "council_enabled"):
         if field_name in provided:
             val = getattr(payload, field_name)
             if val is not None:
@@ -85,23 +66,12 @@ def clone_strategy_version(payload: CloneCandidateRequest) -> dict[str, Any]:
         txt = (payload.prompt_instruction or "").strip()
         if txt:
             spec["prompt_override"] = txt
+            spec["prompt_instruction"] = txt
         else:
             spec.pop("prompt_override", None)
-
-    if "playbook_overrides" in provided:
-        if payload.playbook_overrides:
-            spec["playbook_overrides"] = dict(payload.playbook_overrides)
-        else:
-            spec.pop("playbook_overrides", None)
-
-    if "rules" in provided:
-        if payload.rules is not None:
-            spec["rules"] = payload.rules.model_dump()
-        else:
-            spec.pop("rules", None)
+            spec.pop("prompt_instruction", None)
 
     if "suite" in provided and payload.suite is not None:
-        payload.suite.validate_mode(str(spec.get("mode") or ""))
         spec["suite"] = payload.suite.model_dump(exclude_none=True)
 
     if "risk_overrides" in provided:
@@ -112,10 +82,11 @@ def clone_strategy_version(payload: CloneCandidateRequest) -> dict[str, Any]:
         else:
             spec.pop("risk_overrides", None)
 
-    if spec.get("mode") == "quant_pure":
-        spec["veto_mode"] = "deterministic"
-        spec.pop("council_enabled", None)
-
+    spec["mode"] = ONLINE_STRATEGY_MODE
+    spec["schema_version"] = ONLINE_STRATEGY_MODE
+    spec["counter_4h_policy"] = "llm_decides"
+    spec["exit_policy"] = "managed"
+    spec.setdefault("position_handoff", parent.get("position_handoff") or "isolate_legacy")
     if spec.get("suite"):
         spec = freeze_suite(spec)
 
@@ -131,13 +102,20 @@ def build_effective_settings_view(account: str, version_id: str) -> dict[str, An
     effective = effective_risk_for_account(account, version)
     proposed = {**(version.get("risk_snapshot") or {}), **(version.get("risk_overrides") or {})}
     is_suite = bool(version.get("suite"))
+    schema_by_key = {p["key"]: p for p in risk_config.schema().get("params") or []}
 
     risk_rows: list[dict[str, Any]] = []
+    enforced_changed = 0
+    local_clamped = 0
+    account_overridden = 0
+
     for key in sorted(local_baseline.keys()):
         local_val = local_baseline[key]
         acct_val = acct_overrides.get(key)
         prop_val = proposed.get(key)
         eff_val = effective.get(key, local_val)
+        enforcement = "advisory" if key in ADVISORY_RISK_KEYS else "enforced"
+        meta = schema_by_key.get(key, {})
 
         if key in _ZERO_UNLIMITED and eff_val == 0:
             zero_sem = "unlimited"
@@ -165,8 +143,18 @@ def build_effective_settings_view(account: str, version_id: str) -> dict[str, An
             else:
                 source = "local_default"
 
+        if enforcement == "enforced":
+            if eff_val != local_val:
+                enforced_changed += 1
+            if source == "local_cap_clamped":
+                local_clamped += 1
+            if source == "account_override":
+                account_overridden += 1
+
         risk_rows.append({
             "key": key,
+            "group": meta.get("group") or "exposure",
+            "enforcement": enforcement,
             "local_cap": local_val,
             "account_override": acct_val,
             "suite_proposed": prop_val,
@@ -175,19 +163,15 @@ def build_effective_settings_view(account: str, version_id: str) -> dict[str, An
             "zero_semantics": zero_sem,
         })
 
-    pb_policy = effective_playbook_policy(version, allow_dynamic_scorecards=False)
     return {
         "account_scope": account,
         "version_id": version["id"],
         "name": version.get("name"),
         "mode": version.get("mode"),
         "is_suite": is_suite,
-        "read_only_benchmark": bool(version.get("read_only_benchmark")),
+        "read_only_benchmark": bool(version.get("mode") != ONLINE_STRATEGY_MODE),
         "execution_profile": {
             "cadence_minutes": version.get("cadence_minutes"),
-            "entry_policy": version.get("entry_policy") or "original",
-            "exit_policy": version.get("exit_policy") or "managed",
-            "veto_mode": version.get("veto_mode") or ("deterministic" if version.get("mode") == "quant_pure" else "llm_veto"),
             "position_handoff": version.get("position_handoff") or "isolate_legacy",
             "model_mode": version.get("model_mode"),
             "prompt_mode": version.get("prompt_mode"),
@@ -195,6 +179,15 @@ def build_effective_settings_view(account: str, version_id: str) -> dict[str, An
             "routing": (version.get("suite") or {}).get("routing") if isinstance(version.get("suite"), dict) else "auto",
             "max_spread_bps": (version.get("suite") or {}).get("max_spread_bps") if isinstance(version.get("suite"), dict) else None,
         },
-        "playbooks": pb_policy,
+        "summary": {
+            "enforced_count": sum(1 for r in risk_rows if r["enforcement"] == "enforced"),
+            "advisory_count": sum(1 for r in risk_rows if r["enforcement"] == "advisory"),
+            "total_count": len(risk_rows),
+            "enforced_total": sum(1 for r in risk_rows if r["enforcement"] == "enforced"),
+            "advisory_total": sum(1 for r in risk_rows if r["enforcement"] == "advisory"),
+            "enforced_changed": enforced_changed,
+            "local_cap_clamped": local_clamped,
+            "account_overridden": account_overridden,
+        },
         "risk_rows": risk_rows,
     }

@@ -273,61 +273,27 @@ def build_replay_limitations(
     if any((a.get("token_usage") or {}).get("budget_halted") for a in arms):
         limitations.append("One or more arms hit the LLM budget guardrail; remaining windows failed closed and are incomplete")
     elif any(int((a.get("decisions") or {}).get("model_failures") or 0) > 0 for a in arms):
-        limitations.append("One or more model decision batches failed during replay; failed windows are tracked separately from AI vetoes")
+        limitations.append("One or more model decision batches failed during replay; failed windows are tracked separately from AI decisions")
     return limitations
 
 
-def record_verdicts(candidates, reviews, source, as_of, stage, ai_counts, decisions):
-    """Count only valid candidate answers and preserve their order origin."""
-    from astra_backend.brain.veto import _review_keys, _review_rows
-
-    trace = {}
-    for iid, cid, key in _review_keys(_review_rows(candidates)):
-        rev = reviews.get(key) or {}
-        origin = rev.get("decision_source", source)
-        tag = str(rev.get("verdict") or "").upper()
-        if source in {"fail_closed_error", "budget_halted"}:
-            origin = source
-        if source != "placebo_random":
-            ai_counts["required_answers"] += 1
-            if origin in {"fail_closed_error", "budget_halted"}:
-                ai_counts["fail_closed_candidates"] += 1
-                decisions["llm_fail_closed_candidates"] += 1
-            else:
-                ai_counts["valid_answers"] += 1
-                ai_counts[f"genuine_{tag.lower()}"] += 1
-        trace[key] = {
-            "decision_id": f"{as_of}:{stage}:{cid or iid}", "inst_id": iid,
-            "verdict": tag, "source": origin, "reason": str(rev.get("summary_reason") or "")[:80],
-        }
-    return trace
-
-
 def inference_counts(decisions, ai_counts, usage_tracker, windows: int) -> dict[str, Any]:
-    """Separate answered candidates from transport success and incomplete batches."""
+    """Separate answered decision batches from transport failures and budget halts."""
     batches = int(decisions.get("model_batches") or 0)
     failures = int(decisions.get("model_failures") or 0)
     succeeded = max(0, batches - failures)
     coverage_pct = round((succeeded / batches) * 100.0, 2) if batches > 0 else 100.0
-    if ai_counts["required_answers"]:
-        answer_pct = round(100 * ai_counts["valid_answers"] / ai_counts["required_answers"], 2)
-        coverage_pct = min(coverage_pct, answer_pct)
     incomplete = min(succeeded, ai_counts["incomplete_batches"])
     return {
-        "required_answers": ai_counts["required_answers"],
-        "valid_answers": ai_counts["valid_answers"],
+        "required_answers": int(ai_counts.get("required_answers") or batches),
+        "valid_answers": int(ai_counts.get("valid_answers") or (succeeded - incomplete)),
         "regular_windows": int(ai_counts.get("regular_windows") or windows),
-        "eligible_windows": int(ai_counts.get("eligible_windows") or 0),
-        "eligible_candidates_total": int(ai_counts.get("eligible_candidates_total") or 0),
+        "eligible_windows": int(ai_counts.get("eligible_windows") or windows),
         "attempted_batches": batches,
         "succeeded_batches": succeeded - incomplete,
         "failed_batches": failures + incomplete,
         "incomplete_batches": incomplete,
         "budget_halted": bool(usage_tracker.get("budget_halted")),
         "inference_coverage_pct": coverage_pct,
-        "fail_closed_candidates": int(ai_counts.get("fail_closed_candidates") or 0),
-        "genuine_approve": int(ai_counts.get("genuine_approve") or 0),
-        "genuine_reduce": int(ai_counts.get("genuine_reduce") or 0),
-        "genuine_veto": int(ai_counts.get("genuine_veto") or 0),
         "truncated_responses": int(usage_tracker.get("truncated_responses") or 0),
     }

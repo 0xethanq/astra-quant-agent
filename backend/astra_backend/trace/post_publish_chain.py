@@ -1,4 +1,4 @@
-"""Post-publish end-to-end diagnostic trace chain and runtime loaded-version confirmation (Task 06).
+"""Post-publish end-to-end Pure-AI diagnostic trace chain and runtime loaded-version confirmation.
 
 Strictly read-only, account-scoped, and explicit-key correlated:
 `account -> loaded_version -> cycle_id -> intent_id -> client_order_id -> position_uid`.
@@ -14,6 +14,17 @@ from astra_backend.attribution.live_forward import get_live_forward_ai_attributi
 from astra_backend.shadow_runner import get_shadow_report
 from astra_backend.strategy_workbench import list_versions
 
+PURE_AI_DIAGNOSTIC_STAGES: tuple[str, ...] = (
+    "data_unavailable",
+    "ai_fail_closed",
+    "ai_wait",
+    "geometry_invalid",
+    "capital_guard_rejected",
+    "execution_quote_rejected",
+    "order_unfilled_or_ambiguous",
+    "filled",
+)
+
 
 def _parse_iso_ms(raw: Any) -> int | None:
     text = str(raw or "").strip()
@@ -28,46 +39,57 @@ def _parse_iso_ms(raw: Any) -> int | None:
         return None
 
 
-def _classify_item_stage(item: Mapping[str, Any], linked_orders: list[Mapping[str, Any]]) -> str:
+def classify_pure_ai_stage(item: Mapping[str, Any], linked_orders: list[Mapping[str, Any]]) -> str:
+    """Classify a decision item into the 8-stage Pure-AI first-divergence taxonomy (or 'unknown')."""
     status = str(item.get("status") or "").strip().lower()
     stage = str(item.get("reject_stage") or "").strip().lower()
     code = str(item.get("reject_code") or "").strip().lower()
+    detail = str(item.get("reject_detail") or "").strip().lower()
     action = str(item.get("action") or "").strip().upper()
+    blob = f"{stage} {code} {detail}"
 
     if any(str(o.get("state") or "").lower() in {"filled", "partially_filled"} for o in linked_orders):
         return "filled"
-    if any(str(o.get("state") or "").lower() in {"submit_ambiguous", "live", "submitted"} for o in linked_orders):
-        return "order_pending_or_unconfirmed"
+    if any(str(o.get("state") or "").lower() in {"submit_ambiguous", "live", "submitted", "canceled", "expired"} for o in linked_orders):
+        return "order_unfilled_or_ambiguous"
     if any(str(o.get("state") or "").lower() in {"rejected", "failed"} for o in linked_orders):
-        return "quote_or_order_rejected"
-    if "timeout" in code or "fail_closed" in code or "llm_error" in code or "budget" in code:
-        return "ai_fail_closed"
-    if "veto" in code or "ai" in stage:
-        return "ai_veto"
-    if "spread" in code or "post_only" in code or "maker" in code or "quote" in stage:
-        return "quote_or_order_rejected"
-    if "data" in code or "missing_btc" in code or "candle" in code:
+        return "execution_quote_rejected"
+    if any(tok in blob for tok in ("missing_btc", "candle", "data_unavailable", "stale_market", "market_data")):
         return "data_unavailable"
+    if any(tok in blob for tok in ("timeout", "fail_closed", "llm_error", "budget", "parse_error", "schema")):
+        return "ai_fail_closed"
+    if any(tok in blob for tok in ("geometry", "invalid_sl", "invalid_tp", "stop_side", "rr_invalid", "net_rr")):
+        return "geometry_invalid"
+    if any(tok in blob for tok in ("spread", "post_only", "maker", "quote", "tick", "min_sz", "slippage", "execution")):
+        return "execution_quote_rejected"
     if status in {"blocked", "rejected"}:
-        if "risk" in stage or "risk" in code or "slot" in code or "margin" in code or "rr" in code:
-            return "risk_rejected"
-        return "rule_rejected"
-    if action == "WAIT":
-        return "no_signal"
+        if any(tok in blob for tok in (
+            "risk", "slot", "margin", "leverage", "cap", "pause", "session", "drawdown",
+            "circuit", "notional", "exposure", "capital", "gate", "concurrent",
+        )):
+            return "capital_guard_rejected"
+        return "capital_guard_rejected"
+    if action == "WAIT" or status == "wait":
+        return "ai_wait"
     if status == "filled":
         return "filled"
+    if status in {"selected", "submitted", "pending"}:
+        return "order_unfilled_or_ambiguous"
     return "unknown"
+
+
+# Backward-compatible internal alias
+_classify_item_stage = classify_pure_ai_stage
 
 
 def build_runtime_diagnostics(
     account: str,
     *,
     trace_store: Any,
-    parity_audit: Optional[Mapping[str, Any]] = None,
     shadow_report: Optional[Mapping[str, Any]] = None,
     limit: int = 8,
 ) -> dict[str, Any]:
-    """Assemble strictly account-scoped post-publish confirmation & end-to-end diagnostic chain."""
+    """Assemble strictly account-scoped post-publish confirmation & 8-stage Pure-AI diagnostic chain."""
     listing = list_versions(account)
     expected_version = listing.get("active_version")
     history = listing.get("activation_history") or []
@@ -94,7 +116,7 @@ def build_runtime_diagnostics(
 
     ambiguous_orders = trace_store.list_ambiguous_or_live_intents(account_key=account) if account else []
     chain_rows: list[dict[str, Any]] = []
-    stage_counts: dict[str, int] = {}
+    stage_counts: dict[str, int] = {stage: 0 for stage in PURE_AI_DIAGNOSTIC_STAGES}
 
     for cyc in cycles:
         cid = str(cyc.get("cycle_id") or "")
@@ -125,21 +147,21 @@ def build_runtime_diagnostics(
         sanitized_items: list[dict[str, Any]] = []
         for it in items[:30]:
             intent_id = str(it.get("intent_id") or "")
-            linked_orders = orders_by_intent.get(intent_id, [])
-            first_stage = _classify_item_stage(it, linked_orders)
+            linked_orders = orders_by_intent.get(intent_id, []) if intent_id else []
+            first_stage = classify_pure_ai_stage(it, linked_orders) if intent_id else "unknown"
             stage_counts[first_stage] = stage_counts.get(first_stage, 0) + 1
             order_summaries = []
             pos_uids: list[str] = []
             for lo in linked_orders:
                 clord = str(lo.get("client_order_id") or "")
-                matched_puids = list(pos_by_clord.get(clord) or [])
+                matched_puids = list(pos_by_clord.get(clord) or []) if clord else []
                 if lo.get("position_uid"):
                     matched_puids.append(str(lo["position_uid"]))
                 puid = matched_puids[0] if matched_puids else ""
                 for mp in matched_puids:
                     pos_uids.append(mp)
                 order_summaries.append({
-                    "client_order_id": clord or None,
+                    "client_order_id": clord or "unknown",
                     "state": lo.get("state") or "unknown",
                     "order_type": lo.get("order_type"),
                     "position_uid": puid or None,
@@ -170,23 +192,6 @@ def build_runtime_diagnostics(
             "items": sanitized_items,
         })
 
-    # Parity audit summary (only attach if explicitly matching this account; otherwise mark unknown)
-    parity_summary: dict[str, Any] = {"status": "unknown", "account_matched": False}
-    if isinstance(parity_audit, Mapping):
-        pa_acct = parity_audit.get("account_scope") or parity_audit.get("account_key")
-        if pa_acct and str(pa_acct) == account:
-            parity_summary = {
-                "status": "matched",
-                "account_matched": True,
-                "generated_at_ms": parity_audit.get("generated_at_ms"),
-                "cycles_audited": parity_audit.get("cycles_audited"),
-                "intent_match_rate_pct": parity_audit.get("intent_match_rate_pct"),
-            }
-        elif pa_acct:
-            parity_summary = {"status": "other_account_excluded", "account_matched": False}
-        else:
-            parity_summary = {"status": "unknown_account_unverified", "account_matched": False}
-
     shadow_data = shadow_report if shadow_report is not None else get_shadow_report(account)
     shadow_summary = (
         {
@@ -209,6 +214,8 @@ def build_runtime_diagnostics(
         anomalies.append("ambiguous_or_unconfirmed_orders")
     if stage_counts.get("ai_fail_closed", 0) > 0:
         anomalies.append("recent_ai_fail_closed")
+    if stage_counts.get("data_unavailable", 0) > 0:
+        anomalies.append("recent_data_unavailable")
 
     recovery_guidance = (
         "检测到运行异常：建议先暂停新开仓并核对在途持仓的保护止损单（系统绝不自动平仓；回滚仅切换版本指针，不会撤销已成交订单或自动复原仓位）。"
@@ -216,7 +223,7 @@ def build_runtime_diagnostics(
         else (
             "版本已保存，等待运行进程在下一决策周期上报实际加载版本。"
             if loaded_status == "awaiting_runtime_confirmation"
-            else "运行进程已确认加载预期版本，可按需追踪单周期链路。"
+            else "运行进程已确认加载预期版本，可按需追踪单周期 8 阶段诊断链路。"
         )
     )
 
@@ -237,11 +244,11 @@ def build_runtime_diagnostics(
             else None
         ),
         "ambiguous_orders_count": len(ambiguous_orders),
+        "stage_taxonomy": list(PURE_AI_DIAGNOSTIC_STAGES),
         "stage_counts": stage_counts,
         "anomalies": anomalies,
         "recovery_guidance": recovery_guidance,
         "auto_close_disabled": True,
-        "parity_audit": parity_summary,
         "shadow": shadow_summary,
         "live_forward_ai_attribution": get_live_forward_ai_attribution(account, strategy_version_id=expected_version),
         "chains": chain_rows,

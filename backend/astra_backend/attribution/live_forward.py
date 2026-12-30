@@ -1,4 +1,4 @@
-"""Account-scoped live V3 forward AI counterfactual ledger (read-only accounting, zero order capability)."""
+"""Account-scoped live Pure-AI forward counterfactual ledger (read-only accounting, zero order capability)."""
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
@@ -36,10 +36,11 @@ def _account_file(account_key: str) -> Path:
 
 def _empty_store(account_key: str) -> dict[str, Any]:
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "account_key": str(account_key or ""),
         "strategy_version_id": None,
         "updated_at_ms": 0,
+        "last_decision_ms": 0,
         "cycles_observed": 0,
         "token_usage": {
             "prompt_tokens": 0,
@@ -60,7 +61,6 @@ def _read_store(path: Path, account_key: str) -> dict[str, Any]:
     if not isinstance(raw, dict) or raw.get("account_key") != account_key:
         raise ValueError("Invalid forward ledger account")
     if raw.get("schema_version") == 1:
-        # Historical totals may span several versions. Never label them as current.
         root["legacy"] = raw
         return root
     if raw.get("schema_version") != 2 or not isinstance(raw.get("scopes"), dict):
@@ -68,131 +68,138 @@ def _read_store(path: Path, account_key: str) -> dict[str, Any]:
     return raw
 
 
-def _extract_v3_events(
+def _extract_ai_events(
     *,
-    bundle: Any,
-    veto_reviews: Mapping[str, Any] | None,
-    position_reviews: Mapping[str, Any] | None,
-    review_failed: bool,
+    position_management: Sequence[Mapping[str, Any]] = (),
+    blocked_entries: Sequence[Mapping[str, Any]] = (),
+    cycle_failed: bool = False,
+    budget_halted: bool = False,
     packages: Sequence[Mapping[str, Any]] = (),
     live_positions: Sequence[Mapping[str, Any]] | Mapping[str, Any] = (),
 ) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
-    if review_failed:
-        for cand in getattr(bundle, "candidates", None) or ():
-            events.append({
-                "kind": "fail_closed_error",
-                "inst_id": str(getattr(cand, "inst_id", "") or ""),
-            })
+    if cycle_failed:
+        events.append({"kind": "fail_closed_error", "inst_id": "PORTFOLIO"})
         return events
+    if budget_halted:
+        events.append({"kind": "budget_halted", "inst_id": "PORTFOLIO"})
 
-    if isinstance(veto_reviews, Mapping):
-        for cand in getattr(bundle, "candidates", None) or ():
-            iid = str(getattr(cand, "inst_id", "") or "")
-            cid = str(getattr(cand, "candidate_id", "") or "")
-            rev = veto_reviews.get(cid) or veto_reviews.get(iid)
-            if not isinstance(rev, Mapping):
-                continue
-            if rev.get("decision_source") == "fail_closed_error":
-                events.append({"kind": "fail_closed_error", "inst_id": iid})
-                continue
-            verdict = str(rev.get("verdict") or "").strip().upper()
-            if verdict not in {"VETO", "REDUCE"}:
-                continue
-            direction = str(getattr(cand, "direction", "") or "").upper()
-            side = "short" if "SHORT" in direction or "SELL" in direction else "long"
-            events.append({
-                "kind": "veto" if verdict == "VETO" else "reduce_half",
-                "inst_id": iid,
-                "side": side,
-                "playbook": str(getattr(cand, "playbook", "") or "unspecified"),
-                "entry_price": getattr(cand, "entry_price", None),
-                "sl_price": getattr(cand, "invalidation_price", None),
-                "tp_price": getattr(cand, "target_price", None),
-                "hold_horizon_hours": getattr(cand, "hold_horizon_hours", 72.0),
-                "reason": str(rev.get("summary_reason") or rev.get("reason") or ""),
-                "decision_source": "llm_live",
-            })
+    prices = {
+        str(row.get("instId") or row.get("symbol") or ""): row.get("price") or row.get("close")
+        for row in packages or ()
+        if isinstance(row, Mapping)
+    }
+    rows = live_positions.items() if isinstance(live_positions, Mapping) else (("", pos) for pos in live_positions or ())
+    positions = {
+        canonical_base(str(pos.get("instId") or pos.get("symbol") or key)): pos
+        for key, pos in rows
+        if isinstance(pos, Mapping)
+    }
 
-    if isinstance(position_reviews, Mapping):
-        prices = {row.get("instId"): row.get("price") for row in packages or () if isinstance(row, Mapping)}
-        rows = live_positions.items() if isinstance(live_positions, Mapping) else (("", pos) for pos in live_positions or ())
-        positions = {
-            canonical_base(str(pos.get("instId") or pos.get("symbol") or key)): pos
-            for key, pos in rows if isinstance(pos, Mapping)
-        }
-        for reeval in getattr(bundle, "reevals", None) or ():
-            if reeval.recommended_action in {"CLOSE_THESIS_INVALIDATED", "REVERSE_AFTER_CLOSE"}:
-                continue  # Quant would already close this position without AI.
-            iid = str(getattr(reeval, "inst_id", "") or "")
-            prev = position_reviews.get(iid)
-            if not isinstance(prev, Mapping):
-                continue
-            verdict = str(prev.get("verdict") or "").strip().upper()
-            if verdict not in {"CLOSE_THESIS_INVALIDATED", "REDUCE_PARTIAL"}:
-                continue
-            pos = positions.get(canonical_base(iid), {})
-            mark_px = Decimal(str(prices.get(iid) or pos.get("mark_price") or pos.get("markPx") or 0))
-            if mark_px <= 0:
-                _logger.warning("Cannot track position intervention without a current mark")
-                continue
-            fraction = Decimal(1)
-            if verdict == "REDUCE_PARTIAL":
-                try:
-                    ratio = Decimal(str(prev.get("reduce_pct") or "0.5"))
-                except InvalidOperation:
-                    ratio = Decimal("0.5")
-                fraction = max(Decimal("0.25"), min(Decimal("0.75"), ratio)) if ratio.is_finite() else Decimal("0.5")
-            notional = abs(Decimal(str(pos.get("notionalUsd") or pos.get("notional_usdt") or 0)))
-            if not notional:
-                qty = abs(Decimal(str(pos.get("amount") or pos.get("pos") or pos.get("contracts") or 0)))
-                notional = qty * Decimal(str(pos.get("ct_val") or pos.get("ctVal") or 0)) * mark_px
-            events.append({
-                "kind": "early_exit",
-                "inst_id": iid,
-                "side": str(getattr(reeval, "pos_side", "long") or "long").lower(),
-                "playbook": "position_reeval",
-                "entry_price": mark_px,
-                "notional_usdt": notional * fraction,
-                "size_fraction": fraction,
-                "sl_price": pos.get("stop_loss_price") or pos.get("initial_sl_px") or pos.get("slTriggerPx"),
-                "tp_price": pos.get("take_profit_price") or pos.get("tpTriggerPx"),
-                "hold_horizon_hours": 24.0,
-                "reason": str(prev.get("reason") or ""),
-                "decision_source": "llm_live",
-            })
+    for inst in position_management or ():
+        if not isinstance(inst, Mapping):
+            continue
+        action = str(inst.get("action") or "").strip().upper()
+        if action not in {"CLOSE_MARKET", "CLOSE_THESIS_INVALIDATED", "REDUCE_PARTIAL"}:
+            continue
+        iid = str(inst.get("inst_id") or inst.get("instId") or inst.get("symbol") or "").strip()
+        if not iid:
+            continue
+        pos = positions.get(canonical_base(iid), {})
+        mark_raw = prices.get(iid) or pos.get("mark_price") or pos.get("markPx") or inst.get("price") or 0
+        try:
+            mark_px = Decimal(str(mark_raw))
+        except InvalidOperation:
+            mark_px = _ZERO
+        if mark_px <= _ZERO:
+            continue
+        is_reduce = action == "REDUCE_PARTIAL"
+        fraction = Decimal("1")
+        if is_reduce:
+            try:
+                ratio = Decimal(str(inst.get("reduce_pct") or "0.5"))
+                fraction = max(Decimal("0.1"), min(Decimal("0.9"), ratio)) if ratio.is_finite() else Decimal("0.5")
+            except InvalidOperation:
+                fraction = Decimal("0.5")
+        notional = abs(Decimal(str(pos.get("notionalUsd") or pos.get("notional_usdt") or 0)))
+        if not notional:
+            qty = abs(Decimal(str(pos.get("amount") or pos.get("pos") or pos.get("contracts") or 0)))
+            notional = qty * Decimal(str(pos.get("ct_val") or pos.get("ctVal") or 0)) * mark_px
+        side = str(inst.get("pos_side") or pos.get("posSide") or pos.get("side") or "long").strip().lower()
+        events.append({
+            "kind": "reduce" if is_reduce else "early_exit",
+            "inst_id": iid,
+            "side": "short" if "short" in side else "long",
+            "entry_price": mark_px,
+            "notional_usdt": notional * fraction if notional > _ZERO else _ZERO,
+            "size_fraction": fraction,
+            "sl_price": pos.get("stop_loss_price") or pos.get("initial_sl_px") or pos.get("slTriggerPx"),
+            "tp_price": pos.get("take_profit_price") or pos.get("tpTriggerPx"),
+            "hold_horizon_hours": 24.0,
+            "reason": str(inst.get("reason") or ""),
+            "decision_source": "llm_live",
+        })
+
+    for blk in blocked_entries or ():
+        if not isinstance(blk, Mapping):
+            continue
+        iid = str(blk.get("inst_id") or blk.get("instId") or blk.get("symbol") or "").strip()
+        direction = str(blk.get("action") or blk.get("direction") or "").upper()
+        if not iid or direction not in {"BUY_LONG", "SELL_SHORT"}:
+            continue
+        entry_raw = blk.get("entry_price") or prices.get(iid) or 0
+        try:
+            entry_px = Decimal(str(entry_raw))
+        except InvalidOperation:
+            entry_px = _ZERO
+        if entry_px <= _ZERO:
+            continue
+        events.append({
+            "kind": "capital_guard_blocked",
+            "inst_id": iid,
+            "side": "short" if direction == "SELL_SHORT" else "long",
+            "entry_price": entry_px,
+            "sl_price": blk.get("stop_loss_price") or blk.get("sl_price"),
+            "tp_price": blk.get("take_profit_price") or blk.get("tp_price"),
+            "hold_horizon_hours": 24.0,
+            "reason": str(blk.get("reason") or blk.get("reject_code") or "capital_guard"),
+            "decision_source": "capital_guard",
+        })
     return events
 
 
-def record_live_v3_interventions(
+def record_live_ai_interventions(
     account_key: str,
     *,
     strategy_version_id: str | None,
-    bundle: Any,
-    veto_reviews: Mapping[str, Any] | None,
-    position_reviews: Mapping[str, Any] | None,
-    review_failed: bool,
+    position_management: Sequence[Mapping[str, Any]] = (),
+    blocked_entries: Sequence[Mapping[str, Any]] = (),
+    cycle_failed: bool = False,
+    budget_halted: bool = False,
     packages: Sequence[Mapping[str, Any]] = (),
     live_positions: Sequence[Mapping[str, Any]] | Mapping[str, Any] = (),
     model_name: str,
-    tokens_in: int,
-    tokens_out: int,
-    tokens_cached: int,
-    equity_usdt: float,
-    risk_ratio: float,
+    tokens_in: int = 0,
+    tokens_out: int = 0,
+    tokens_cached: int = 0,
+    equity_usdt: float = 0.0,
+    risk_ratio: float = 0.015,
     now_ms: int,
 ) -> dict[str, Any]:
-    """Record live V3 AI interventions and actual token spend into the account's forward ledger."""
+    """Record live Pure-AI interventions and token spend into the account's forward ledger (zero order I/O)."""
     if not account_key:
         return {}
-    events = _extract_v3_events(
-        bundle=bundle,
-        veto_reviews=veto_reviews,
-        position_reviews=position_reviews,
-        review_failed=review_failed,
-        packages=packages, live_positions=live_positions,
+    events = _extract_ai_events(
+        position_management=position_management,
+        blocked_entries=blocked_entries,
+        cycle_failed=cycle_failed,
+        budget_halted=budget_halted,
+        packages=packages,
+        live_positions=live_positions,
     )
-    add_cost, _ = estimate_spend_usd_decimal(model_name, int(tokens_in or 0), int(tokens_out or 0), int(tokens_cached or 0))
+    add_cost, _ = estimate_spend_usd_decimal(
+        model_name, int(tokens_in or 0), int(tokens_out or 0), int(tokens_cached or 0),
+    )
     if not events and add_cost <= _ZERO and not tokens_in and not tokens_out:
         return {}
 
@@ -253,7 +260,7 @@ def step_live_forward_ledger(
     all_factors: Sequence[Mapping[str, Any]],
     now_ms: int,
 ) -> dict[str, Any] | None:
-    """Settle open live V3 counterfactual tracks against live market ticks (read-only accounting)."""
+    """Settle open live Pure-AI counterfactual tracks against live market ticks (read-only accounting)."""
     if not account_key:
         return None
     path = _account_file(account_key)
@@ -288,9 +295,11 @@ def get_live_forward_ai_attribution(account_key: str, *, strategy_version_id: st
     except (OSError, ValueError):
         _logger.warning("Forward attribution ledger unavailable")
         return {"evidence_type": "unavailable"}
-    scopes = (s for s in root["scopes"].values()
-              if strategy_version_id is None or s["strategy_version_id"] == strategy_version_id)
-    store = max(scopes, key=lambda s: s["last_decision_ms"], default=_empty_store(account_key))
+    scopes = (
+        s for s in root["scopes"].values()
+        if strategy_version_id is None or s["strategy_version_id"] == strategy_version_id
+    )
+    store = max(scopes, key=lambda s: int(s.get("last_decision_ms") or 0), default=_empty_store(account_key))
     summary = summarize_forward_counterfactual_ledger(store.get("ledger"), store.get("token_usage"))
     summary["evidence_type"] = "forward_live_zero_leakage"
     summary["model_name"] = store.get("model_name")

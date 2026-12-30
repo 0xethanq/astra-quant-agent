@@ -754,15 +754,12 @@ export interface ForwardAIAttributionSummary {
   evidence_type: string;
   open_tracks_count: number;
   settled_tracks_count: number;
-  veto_tp_avoided_loss_count?: number;
-  veto_tp_avoided_loss_usdt?: string;
-  veto_fp_missed_profit_count?: number;
-  veto_fp_missed_profit_usdt?: string;
-  veto_precision_pct: number | null;
-  reduce_count?: number;
-  reduce_net_impact_usdt?: string;
   early_exit_count?: number;
   early_exit_net_impact_usdt?: string;
+  reduce_count?: number;
+  reduce_net_impact_usdt?: string;
+  capital_guard_blocked_count?: number;
+  capital_guard_net_impact_usdt?: string;
   gross_ai_impact_usdt: string;
   actual_llm_cost_usd: string;
   net_ai_value_usdt: string;
@@ -817,6 +814,7 @@ export interface ReplayPreflightPayload {
 
 export interface AIAttributionFrontierRow {
   usable?: boolean;
+  arm_net_pnl_usdt?: string;
   replay_equivalent_cost_usd?: string;
   arm: string;
   model: string | null;
@@ -825,8 +823,6 @@ export interface AIAttributionFrontierRow {
   net_ai_value_usdt: string;
   break_even_equity_usdt: string | null;
   roi_verdict: string;
-  beats_placebo_p90: boolean;
-  ai_vs_placebo_percentile: number | null;
   ci95_significant: boolean;
   inference_coverage_pct: number | null;
   verdict_flip_rate_pct: number | null;
@@ -834,41 +830,24 @@ export interface AIAttributionFrontierRow {
 
 export interface AIAttributionDetail {
   usable?: boolean;
+  evaluation_mode?: string;
+  arm_net_pnl_usdt?: string;
+  baseline_net_pnl_usdt?: string | null;
   gross_ai_delta_usdt: string;
   actual_llm_cost_usd: string;
+  replay_equivalent_cost_usd?: string;
   net_ai_value_usdt: string;
   break_even_equity_usdt: string | null;
   roi_verdict: string;
-  waterfall: {
-    baseline_net_pnl_usdt: string;
-    veto_direct_usdt: string;
-    reduce_direct_usdt: string;
-    position_mgmt_direct_usdt: string;
-    slot_equity_cascade_usdt: string;
-    fail_closed_usdt?: string;
-    open_and_other_usdt?: string;
-    unmatched_baseline_usdt?: string;
-    replay_equivalent_cost_usd?: string;
-    actual_llm_cost_usd: string;
-    ai_gross_net_pnl_usdt: string;
-    ai_after_llm_cost_usdt: string;
-    conservation_residual_usdt: string;
-  };
-  veto_confusion_matrix: {
-    tp_avoided_loss_count: number;
-    tp_avoided_loss_usdt: string;
-    fp_missed_profit_count: number;
-    fp_missed_profit_usdt: string;
-    veto_precision_pct: number | null;
-    net_veto_direct_usdt: string;
-    fail_closed_dropped_count: number;
-  };
-  placebo?: {
+  repeat_stability?: {
     trials: number;
-    p_veto: number;
-    p_reduce: number;
-    ai_vs_placebo_percentile: number | null;
-    beats_placebo_p90: boolean;
+    return_median_pct?: string;
+    return_std_pct?: string;
+  } | null;
+  cutoff_exposure?: {
+    cutoff_date?: string | null;
+    in_cutoff?: { trades: number; win_rate_pct: number | null; net_pnl_usdt: string } | null;
+    post_cutoff?: { trades: number; win_rate_pct: number | null; net_pnl_usdt: string } | null;
   } | null;
 }
 
@@ -899,6 +878,7 @@ export interface EffectiveSettingsRow {
   suite_proposed: number | null;
   effective_value: number;
   source: string;
+  enforcement?: 'enforced' | 'advisory';
   zero_semantics: 'unlimited' | 'disabled' | 'value';
 }
 
@@ -912,10 +892,15 @@ export interface EffectiveSettingsPayload {
     cadence_minutes: number;
     entry_policy: string;
     exit_policy: string;
-    veto_mode: string;
     position_handoff: string;
+    council_enabled?: boolean;
     routing: string;
     max_spread_bps: number | null;
+  };
+  summary?: {
+    enforced_count: number;
+    advisory_count: number;
+    total_count: number;
   };
   risk_rows: EffectiveSettingsRow[];
 }
@@ -987,6 +972,8 @@ export interface RuntimeDiagnosticsPayload {
   observed_at_ms: number | null;
   loaded_version_status: 'confirmed' | 'awaiting_runtime_confirmation' | 'version_mismatch' | 'no_active_version' | 'unknown';
   ambiguous_orders_count: number;
+  stage_taxonomy?: string[];
+  stage_counts?: Record<string, number>;
   anomalies: string[];
   recovery_guidance: string;
   auto_close_disabled: boolean;
@@ -1010,6 +997,25 @@ export interface RuntimeDiagnosticsPayload {
   }[];
 }
 
+export interface HandoffPreview {
+  account_scope: string;
+  position_handoff: string;
+  open_positions_count: number;
+  unprotected_positions_count: number;
+  open_positions: {
+    inst_id: string;
+    pos_side: string;
+    notional_usdt?: number | string | null;
+    has_cloud_sl: boolean;
+    has_cloud_tp: boolean;
+  }[];
+  behavior_summary: string;
+  is_first_activation: boolean;
+  rollback_target: string;
+  rollback_guidance: string;
+  auto_close_disabled: boolean;
+}
+
 export function reviewVerdictBadgeClass(status?: string | null): string {
   if (status === 'ready_for_confirmation') return 'badge-up';
   if (status === 'reject') return 'badge-down';
@@ -1018,6 +1024,7 @@ export function reviewVerdictBadgeClass(status?: string | null): string {
 
 export interface StrategyReview {
   lab_job_id?: string | null;
+  handoff_preview?: HandoffPreview | null;
   ai_lab?: {
     usable: boolean;
     job_id: string;

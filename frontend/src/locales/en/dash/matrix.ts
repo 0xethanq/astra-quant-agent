@@ -69,7 +69,7 @@ export const enMatrix = {
     scaleOutPill: 'Half BE',
     scaleOutTitle: 'Took profit on 50% of the position. The stop on the rest moved to breakeven.',
     detail: 'Position detail',
-    playbookLabel: 'Playbook',
+    playbookLabel: 'Strategy Tag',
     invalidationLabel: 'Invalidation',
   },
   orders: {

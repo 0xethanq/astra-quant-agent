@@ -527,15 +527,6 @@ def build_opportunity_bundle(
         cand.btc_beta = _pkg_btc_beta(pkg)
         (shadow_cands if cand.shadow_only else active_cands).append(cand)
 
-    from astra_backend.brain.intraday import PLAYBOOK as reclaim, reclaim_signal
-
-    reclaim_policy = (playbook_policy or {}).get(reclaim)
-    if as_of_ms and reclaim_policy and not reclaim_policy.get("disabled"):
-        triggered = list(triggered)
-        for pkg in pkg_by_id.values():
-            signal = reclaim_signal(pkg, as_of_ms)
-            if signal:
-                triggered.append(signal)
     for sig in triggered:
         inst_id = str(sig.get("instId") or "")
         pkg = pkg_by_id.get(inst_id, {})
@@ -548,20 +539,18 @@ def build_opportunity_bundle(
         pb = str(sig.get("setup_type") or "S4_DONCHIAN_BREAKOUT")
         spread_bps = _pkg_spread_bps(pkg)
         exec_style = "pullback_limit" if pb == "S5_TREND_PULLBACK" else ("post_only_maker" if spread_bps <= 4.0 else "market_ioc")
-        if pb == reclaim:
-            exec_style = "market_ioc"
         _route_candidate(
             OpportunityCandidate(
                 inst_id=inst_id,
                 name=str(sig.get("name") or _canonical_base(inst_id)),
                 playbook=pb,
                 direction=str(sig.get("action") or "WAIT"),
-                timeframe="15m" if pb == reclaim else "4h",
-                structure_state="VWAP_RECLAIM" if pb == reclaim else "MACRO_TREND_CONFIRMED",
+                timeframe="4h",
+                structure_state="MACRO_TREND_CONFIRMED",
                 entry_price=entry,
                 invalidation_price=stop,
                 target_price=target,
-                hold_horizon_hours=3 if pb == reclaim else 48.0,
+                hold_horizon_hours=48.0,
                 expected_gross_edge_bps=gross_bps,
                 expected_net_edge_bps=net_bps,
                 confidence=_sf(sig.get("confidence"), 80.0),

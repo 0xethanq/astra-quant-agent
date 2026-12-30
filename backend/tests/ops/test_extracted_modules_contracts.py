@@ -11,15 +11,14 @@ for _p in (str(ROOT), str(ROOT / "scripts")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from scripts.brain import cycle_runner, dispatch_v3, output_schema, package_cache, risk_budget  # noqa: E402
+from scripts.brain import cycle_runner, output_schema, package_cache, risk_budget  # noqa: E402
 from scripts.evolution import cohort, ledger_join, llm_review  # noqa: E402
 from scripts.factors import okx_indicators  # noqa: E402
 from scripts.news import sources as news_sources  # noqa: E402
 
 
 class ExtractedSubmodulesTests(unittest.TestCase):
-    def test_dispatch_v3_and_package_cache_smoke(self):
-        self.assertTrue(callable(dispatch_v3._dispatch_v3_and_persist_decisions))
+    def test_package_cache_and_brain_helpers_smoke(self):
         self.assertEqual(package_cache.FOUR_STATE_REGIMES - {"TREND_EXPANSION", "SQUEEZE_BREAKOUT", "CHOP_MEAN_REVERSION", "VOL_SHOCK_CHAOS"}, set())
         self.assertEqual(risk_budget.build_risk_budget_text(None), "[MISSING_CONTEXT:risk_budget]")
         self.assertIsNone(cycle_runner.pending_order_margin_usdt_impl({}, []))

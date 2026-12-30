@@ -54,9 +54,6 @@ INTENTIONALLY_UNUSED = {
     "astra_protection_watchdog_last_run_timestamp_seconds",
     # 按模型平均延时：人工排障细粒度指标；全局均值与单模型失败率已有看板和告警
     "astra_model_latency_avg_ms_by_model",
-    # 一致性审计几何/滑点偏差中位数：供人工下钻诊断；漂移告警统一走 astra_parity_drift_alerts_count
-    "astra_parity_geometry_drift_bps",
-    "astra_parity_slippage_drift_bps",
 }
 #: 面板里允许出现的非本系统指标（Prometheus 自身/时序函数）
 

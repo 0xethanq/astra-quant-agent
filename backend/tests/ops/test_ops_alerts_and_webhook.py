@@ -56,7 +56,6 @@ def test_evaluate_snapshot_rules_healthy_vs_firing():
         "delivery_backlog_high",
         "llm_failure_rate_high",
         "llm_cost_threshold_exceeded",
-        "parity_drift_or_stale",
         "ws_sidecar_stale",
     ):
         assert bad_rules[rid]["firing"] is True, f"expected {rid} firing"
@@ -185,8 +184,6 @@ def test_observability_files_valid_and_include_v94_v95_rules():
     obs_dir = ROOT / "deploy" / "observability"
     alerts_text = (obs_dir / "alerts.yml").read_text(encoding="utf-8")
     for expected in (
-        "ASTRAParityDriftDetected",
-        "ASTRAParityAuditStale",
         "ASTRALLMModelFailureSpike",
         "ASTRALLMDailyCostHigh",
         "ASTRAWSSidecarStale",
@@ -195,4 +192,4 @@ def test_observability_files_valid_and_include_v94_v95_rules():
 
     grafana = json.loads((obs_dir / "grafana-dashboard.json").read_text(encoding="utf-8"))
     panel_ids = {p["id"] for p in grafana["panels"]}
-    assert 60 in panel_ids and 61 in panel_ids
+    assert 61 in panel_ids and 60 not in panel_ids

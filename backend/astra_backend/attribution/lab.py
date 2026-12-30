@@ -1,4 +1,4 @@
-"""Controlled factorial AI Attribution Lab orchestrator."""
+"""Pure-AI Replay & Attribution Lab orchestrator (blind audit, repeat stability, council, baseline A/B)."""
 from __future__ import annotations
 
 import copy
@@ -8,8 +8,7 @@ from typing import Any, Callable, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from astra_backend.attribution.placebo import run_random_veto_placebo
-from astra_backend.attribution.waterfall import compute_ai_attribution
+from astra_backend.attribution.ai_eval import compute_pure_ai_attribution
 from astra_backend.exchanges.base import canonical_base
 from astra_backend.replay._shared import replay_attr
 from astra_backend.replay.anonymizer import compute_blind_audit, compute_repeat_stability
@@ -25,6 +24,7 @@ from astra_backend.replay.loader import (
 from astra_backend.replay.simulator import _run_version
 from astra_backend.sandbox.cost_model import ExecutionCostModel, calibrate_cost_model_from_trace
 from astra_backend.sandbox.data_warehouse import DEFAULT_DB_PATH, MarketReplayWarehouse
+from astra_backend.strategy_models import ONLINE_STRATEGY_MODE
 from astra_backend.strategy_workbench import (
     ROOT,
     account_key,
@@ -35,13 +35,11 @@ from astra_backend.strategy_workbench import (
 from astra_backend.strategy_workbench_risk import resolved_suite_version
 from astra_backend.trading_settings import config_path
 
-FactorialArmMode = Literal[
-    "quant_baseline",
-    "ai_entry_only",
-    "ai_exit_only",
+PureAIArmMode = Literal[
     "ai_full",
-    "council_veto",
     "blind_audit",
+    "council",
+    "compare_baseline",
 ]
 
 
@@ -49,6 +47,7 @@ class AIAttributionLabRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     version_id: str = Field(min_length=1, max_length=128)
+    baseline_version_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
     symbols: list[str] = Field(default_factory=list, max_length=8)
     start: date
     end: date
@@ -60,9 +59,11 @@ class AIAttributionLabRequest(BaseModel):
     cache_policy: Literal["reuse", "bypass_read", "no_write"] = "reuse"
     use_calibrated_costs: bool = True
     require_mark: bool = False
-    modes: list[FactorialArmMode] = Field(default_factory=lambda: ["quant_baseline", "ai_full"], min_length=1, max_length=6)
-    run_placebo: bool = True
-    placebo_trials: int = Field(default=20, ge=5, le=50)
+    modes: list[PureAIArmMode] = Field(
+        default_factory=lambda: ["ai_full", "blind_audit"],
+        min_length=1,
+        max_length=4,
+    )
     repeat_trials: int = Field(default=1, ge=1, le=5)
     family_trials: int = Field(default=1, ge=1, le=500)
     model_cutoff_date: Optional[date] = None
@@ -72,7 +73,11 @@ class AIAttributionLabRequest(BaseModel):
         if not 1 <= (self.end - self.start).days <= 366:
             raise ValueError("Attribution interval must be from 1 to 366 days (exclusive end date)")
         if len(set(self.modes)) != len(self.modes):
-            raise ValueError("Choose distinct factorial arm modes")
+            raise ValueError("Choose distinct Pure-AI lab arm modes")
+        if "compare_baseline" in self.modes and not self.baseline_version_id:
+            raise ValueError("baseline_version_id is required when 'compare_baseline' mode is selected")
+        if self.baseline_version_id and self.baseline_version_id == self.version_id:
+            raise ValueError("baseline_version_id must be different from version_id")
         return self
 
 
@@ -92,7 +97,7 @@ def run_ai_attribution_lab(
     pinned_version: Optional[dict[str, Any]] = None,
     progress_cb: Optional[Callable[[dict[str, Any]], None]] = None,
 ) -> dict[str, Any]:
-    """Run controlled factorial AI attribution on a single frozen market manifest & risk snapshot."""
+    """Run Pure-AI Replay & Attribution Lab on a frozen market manifest & risk snapshot."""
     fn_get_version = replay_attr("get_version", get_version)
     fn_series = replay_attr("_series", _series)
     fn_specs = replay_attr("_load_replay_instrument_specs", _load_replay_instrument_specs)
@@ -110,9 +115,16 @@ def run_ai_attribution_lab(
         base_ver = copy.deepcopy(pinned_version)
     else:
         raw_ver = fn_get_version(request.version_id)
-        if str(raw_ver.get("mode") or "") != "candidate_portfolio_v3":
-            raise ValueError("AI Attribution Lab currently requires a V3 (candidate_portfolio_v3) strategy version")
+        if str(raw_ver.get("mode") or "") != ONLINE_STRATEGY_MODE:
+            raise ValueError("AI Replay Lab requires a Pure-AI strategy version")
         base_ver = resolved_suite_version(raw_ver, resolved_account) if raw_ver.get("suite") else copy.deepcopy(raw_ver)
+
+    baseline_ver: Optional[dict[str, Any]] = None
+    if request.baseline_version_id:
+        raw_base = fn_get_version(request.baseline_version_id)
+        if str(raw_base.get("mode") or "") != ONLINE_STRATEGY_MODE:
+            raise ValueError("Baseline strategy version must be a Pure-AI strategy version")
+        baseline_ver = resolved_suite_version(raw_base, resolved_account) if raw_base.get("suite") else copy.deepcopy(raw_base)
 
     start, end = _ms(request.start), _ms(request.end)
     path = cfg_path_fn(root_dir).with_name(DEFAULT_DB_PATH.name)
@@ -165,59 +177,46 @@ def run_ai_attribution_lab(
         model_cutoff_date=request.model_cutoff_date,
     )
 
-    llm_runtime = (
-        {"model": f"injected-{base_ver['mode']}"}
-        if llm_call_fn is not None
-        else fn_res_model({**base_ver, "veto_mode": "llm_veto"})
-    )
+    def _runtime_for(ver: dict[str, Any]) -> dict[str, Any]:
+        if llm_call_fn is not None:
+            return {"model": f"injected-{ver.get('id', 'ai')}"}
+        return fn_res_model(ver)
 
-    # Always run pure quant baseline first so every AI arm has an exact controlled baseline
-    ordered_modes = ["quant_baseline"] + [m for m in request.modes if m != "quant_baseline"]
+    ordered_modes = list(request.modes)
     raw_arms: dict[str, dict[str, Any]] = {}
     repeat_map: dict[str, dict[str, Any]] = {}
-
     job_budget: dict[str, Any] = {"attempts": 0, "budget_halted": False}
+
     for arm_idx, arm_mode in enumerate(ordered_modes):
         if callable(progress_cb):
             progress_cb({"stage": f"arm:{arm_mode}", "completed_arms": arm_idx, "total_arms": len(ordered_modes)})
-        if arm_mode == "quant_baseline":
-            ver = {**base_ver, "veto_mode": "deterministic", "council_enabled": False}
-            rt: dict[str, Any] = {}
-            ai_scope = "full"
+        if arm_mode == "compare_baseline" and baseline_ver is not None:
+            ver = copy.deepcopy(baseline_ver)
+            run_risk, run_rr = resolve_version_risk_dict(merged_risk, ver, universe_size=len(symbols_list))
+            if run_rr is not None:
+                run_risk["risk_ratio"] = run_rr
             anon_mode = "off"
-        elif arm_mode == "ai_entry_only":
-            ver = {**base_ver, "veto_mode": "llm_veto", "council_enabled": False}
-            rt = llm_runtime
-            ai_scope = "entry_only"
-            anon_mode = "off"
-        elif arm_mode == "ai_exit_only":
-            ver = {**base_ver, "veto_mode": "llm_veto", "council_enabled": False}
-            rt = llm_runtime
-            ai_scope = "exit_only"
-            anon_mode = "off"
-        elif arm_mode == "council_veto":
-            ver = {**base_ver, "veto_mode": "council_veto", "council_enabled": True}
-            rt = llm_runtime
-            ai_scope = "full"
+        elif arm_mode == "council":
+            ver = {**base_ver, "council_enabled": True}
+            run_risk = arm_risk
             anon_mode = "off"
         elif arm_mode == "blind_audit":
-            ver = {**base_ver, "veto_mode": "llm_veto", "council_enabled": False}
-            rt = llm_runtime
-            ai_scope = "full"
+            ver = {**base_ver, "council_enabled": False}
+            run_risk = arm_risk
             anon_mode = "masked_price_normalized"
         else:  # ai_full
-            ver = {**base_ver, "veto_mode": "llm_veto", "council_enabled": False}
-            rt = llm_runtime
-            ai_scope = "full"
+            ver = {**base_ver, "council_enabled": False}
+            run_risk = arm_risk
             anon_mode = "off"
 
+        rt = _runtime_for(ver)
         arm_res = _run_version(
             ver,
             replay_req,
             data=data,
             warehouse=wh,
             runtime=rt,
-            risk=arm_risk,
+            risk=run_risk,
             progress=lambda _step: None,
             llm_call_fn=llm_call_fn,
             instrument_specs=instrument_specs,
@@ -227,12 +226,12 @@ def run_ai_attribution_lab(
             anonymization_mode=anon_mode,
             job_budget=job_budget,
             trial_index=0,
-            ai_scope=ai_scope,
+            ai_scope="full",
             keep_full_records=True,
         )
         raw_arms[arm_mode] = arm_res
 
-        if arm_mode != "quant_baseline" and request.repeat_trials > 1:
+        if arm_mode != "compare_baseline" and request.repeat_trials > 1:
             trials = [arm_res]
             for t_idx in range(1, request.repeat_trials):
                 trials.append(
@@ -242,7 +241,7 @@ def run_ai_attribution_lab(
                         data=data,
                         warehouse=wh,
                         runtime=rt,
-                        risk=arm_risk,
+                        risk=run_risk,
                         progress=lambda _step: None,
                         llm_call_fn=llm_call_fn,
                         instrument_specs=instrument_specs,
@@ -252,7 +251,7 @@ def run_ai_attribution_lab(
                         anonymization_mode=anon_mode,
                         job_budget=job_budget,
                         trial_index=t_idx,
-                        ai_scope=ai_scope,
+                        ai_scope="full",
                         keep_full_records=True,
                     )
                 )
@@ -260,6 +259,7 @@ def run_ai_attribution_lab(
 
     if callable(progress_cb):
         progress_cb({"stage": "attribution", "completed_arms": len(ordered_modes), "total_arms": len(ordered_modes)})
+
     blind_audit_res = (
         compute_blind_audit(raw_arms["ai_full"], raw_arms["blind_audit"])
         if ("ai_full" in raw_arms and "blind_audit" in raw_arms)
@@ -267,68 +267,64 @@ def run_ai_attribution_lab(
     )
 
     span_days = max(1, (request.end - request.start).days)
-    baseline_arm = raw_arms["quant_baseline"]
+    cutoff_iso = request.model_cutoff_date.isoformat() if request.model_cutoff_date else None
     attributions: dict[str, dict[str, Any]] = {}
     frontier: list[dict[str, Any]] = []
 
     for arm_mode, arm_res in raw_arms.items():
-        if arm_mode == "quant_baseline":
-            continue
-        placebo = (
-            run_random_veto_placebo(
-                version=base_ver,
-                request=replay_req,
-                data=data,
-                risk=arm_risk,
-                instrument_specs=instrument_specs,
-                oi_history=oi_history,
-                cost_model=eff_cost_model,
-                sub_bars_1m=sub_bars_1m,
-                ai_arm=arm_res,
-                n_trials=request.placebo_trials,
-            )
-            if request.run_placebo
-            else None
-        )
-        attr = compute_ai_attribution(
-            baseline_arm=baseline_arm,
+        if arm_mode == "compare_baseline":
+            compare_ref = None
+        elif "compare_baseline" in raw_arms:
+            compare_ref = raw_arms["compare_baseline"]
+        elif arm_mode in {"council", "blind_audit"} and "ai_full" in raw_arms:
+            compare_ref = raw_arms["ai_full"]
+        else:
+            compare_ref = None
+
+        attr = compute_pure_ai_attribution(
             ai_arm=arm_res,
+            baseline_arm=compare_ref,
             initial_equity=Decimal(str(request.initial_equity)),
             span_days=span_days,
             family_trials=request.family_trials,
-            placebo_summary=placebo,
             blind_audit=blind_audit_res if arm_mode in {"ai_full", "blind_audit"} else None,
             repeat_stability=repeat_map.get(arm_mode),
+            model_cutoff_date=cutoff_iso,
         )
         health = arm_res.get("inference_health") or {}
-        usable = bool(health.get("attempted_batches") and not job_budget["budget_halted"]
-                      and not health.get("budget_halted") and (health.get("inference_coverage_pct") or 0) >= 95)
+        usable = bool(
+            health.get("attempted_batches")
+            and not job_budget["budget_halted"]
+            and not health.get("budget_halted")
+            and (health.get("inference_coverage_pct") or 0) >= 95
+        )
         attr["usable"] = usable
         attributions[arm_mode] = attr
         frontier.append({
             "arm": arm_mode,
             "usable": usable,
-            "replay_equivalent_cost_usd": attr["replay_equivalent_cost_usd"],
             "model": arm_res.get("model"),
+            "arm_net_pnl_usdt": attr["arm_net_pnl_usdt"],
             "gross_ai_delta_usdt": attr["gross_ai_delta_usdt"],
             "actual_llm_cost_usd": attr["actual_llm_cost_usd"],
+            "replay_equivalent_cost_usd": attr["replay_equivalent_cost_usd"],
             "net_ai_value_usdt": attr["net_ai_value_usdt"],
             "break_even_equity_usdt": attr["break_even_equity_usdt"],
             "roi_verdict": attr["roi_verdict"],
-            "beats_placebo_p90": bool((placebo or {}).get("beats_placebo_p90")),
-            "ai_vs_placebo_percentile": (placebo or {}).get("ai_vs_placebo_percentile"),
             "ci95_significant": bool(attr["statistical_rigor"]["paired_weekly_bootstrap_utc_95ci"]["significant"]),
             "inference_coverage_pct": health.get("inference_coverage_pct") if health.get("attempted_batches") else None,
             "verdict_flip_rate_pct": (blind_audit_res or {}).get("verdict_flip_rate_pct") if arm_mode in {"ai_full", "blind_audit"} else None,
         })
 
     return {
-        "attribution_schema": 2,
+        "attribution_schema": 3,
         "account_scope": resolved_account,
         "budget_usage": job_budget,
         "venue": venue,
         "version_id": base_ver["id"],
         "version_name": base_ver.get("name"),
+        "baseline_version_id": baseline_ver["id"] if baseline_ver else None,
+        "baseline_version_name": baseline_ver.get("name") if baseline_ver else None,
         "symbols": symbols_list,
         "data_from": request.start.isoformat(),
         "data_until_exclusive": request.end.isoformat(),
@@ -337,5 +333,6 @@ def run_ai_attribution_lab(
         "arms": {k: _strip_internal(v) for k, v in raw_arms.items()},
         "attributions": attributions,
         "blind_audit": blind_audit_res,
+        "repeat_stability": repeat_map,
         "cost_efficiency_frontier": frontier,
     }

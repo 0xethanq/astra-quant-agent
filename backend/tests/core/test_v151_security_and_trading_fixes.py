@@ -15,10 +15,8 @@ from fastapi import HTTPException
 from astra_backend import backup_secrets, council_manager, version as backend_version
 from astra_backend.agent import context as agent_context, llm_stream, memory_tools, proposals as agent_proposals
 from astra_backend.agent.store import AgentStore
-from astra_backend.agent.write_tools.strategy import _propose_playbook_state
 from astra_backend.exchanges._gate_trading_mixin import _GateTradingMixin
 from astra_backend.llm import model_health, transport as llm_transport
-from astra_backend.playbook_registry import effective_playbook_policy
 from astra_backend.routers.gateway import backups as backups_router
 from astra_backend.routers.system import config_routes
 from astra_backend.schemas import AdminConfigUpdate, BackupRestoreRequest, QQOpenIDCaptureStartRequest
@@ -185,25 +183,6 @@ class V151SecurityFixesTests(unittest.TestCase):
         self.assertEqual(captured["max_cycle_budget_usd"], 1)
         self.assertEqual(captured["max_cycle_tokens"], 500)
         self.assertEqual(captured["roles"]["cio"]["model_id"], "")
-
-    def test_playbook_promotion_gate_requires_phrase_for_canary_and_blocks_override_elevation(self) -> None:
-        with mock.patch("astra_backend.playbook_registry.load_playbook_registry", return_value={
-            "playbooks": {"shock_confirm_fade": {"state": "SHADOW_ONLY", "weight": 1.0, "empirical_tier": "experimental"}}
-        }), mock.patch("astra_backend.playbook_registry.evaluate_playbook_promotion_gate", return_value={
-            "allowed": False, "blockers": ["insufficient_oos"], "evidence": {}
-        }):
-            item = _propose_playbook_state({"playbook": "shock_confirm_fade", "target_state": "CANARY", "force": True})
-            self.assertEqual(item["required_phrase"], "PROMOTE EXPERIMENTAL PLAYBOOK")
-            self.assertTrue(item["high_risk"])
-
-        with mock.patch("astra_backend.playbook_registry.load_playbook_registry", return_value={
-            "playbooks": {"shock_confirm_fade": {
-                "state": "SHADOW_ONLY", "weight": 1.0, "empirical_tier": "experimental",
-                "timeframe": "15m", "label": "Shock Fade", "family": "shock", "notes": "",
-            }}
-        }):
-            pol = effective_playbook_policy({"playbook_overrides": {"shock_confirm_fade": "active"}})
-            self.assertEqual(pol["shock_confirm_fade"]["state"], "SHADOW_ONLY")
 
 
 class V151TradingAndVenueFixesTests(unittest.TestCase):

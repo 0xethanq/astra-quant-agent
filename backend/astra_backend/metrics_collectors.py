@@ -216,15 +216,6 @@ def collect_scale_out_events(path: Path) -> Optional[Dict[str, Any]]:
     }
 
 
-def collect_parity_audit(path: Path) -> Optional[Dict[str, Any]]:
-    """读取实盘与回测一致性审计最新快照（`data/parity_audit_latest.json`）；缺失或损坏返回 None。"""
-    try:
-        payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    except Exception:
-        return None
-    return payload if isinstance(payload, dict) else None
-
-
 def collect_market_stream_health(path: Path) -> Optional[Dict[str, Any]]:
     """读行情流健康快照（`data/market_stream_health.json`，探测进程写、这里读）。"""
     try:

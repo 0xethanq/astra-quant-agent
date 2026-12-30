@@ -95,6 +95,20 @@ watch([() => props.state, () => props.candidate, jobId, () => props.labJobId], a
           {{ run.models.join(' / ') }} · {{ run.calls }} ↗
         </RouterLink>
       </details>
+      <div v-if="review.handoff_preview" class="tile handoff-tile">
+        <div class="flex flex-wrap items-center gap-2">
+          <strong>{{ t('admin.strategy.handoffPreviewTitle') }}</strong>
+          <span class="badge mono">{{ review.handoff_preview.position_handoff }}</span>
+          <span class="badge mono" :class="review.handoff_preview.open_positions_count > 0 ? 'badge-warn' : 'badge-up'">
+            {{ t('admin.strategy.handoffOpenPositions', undefined, { count: review.handoff_preview.open_positions_count }) }}
+          </span>
+          <span v-if="review.handoff_preview.unprotected_positions_count > 0" class="badge badge-down mono">
+            {{ t('admin.strategy.handoffUnprotected', undefined, { count: review.handoff_preview.unprotected_positions_count }) }}
+          </span>
+        </div>
+        <p class="m-0 text-xs">{{ review.handoff_preview.behavior_summary }}</p>
+        <p class="m-0 text-xs opacity-80">{{ review.handoff_preview.rollback_guidance }}</p>
+      </div>
       <div v-if="review.ai_lab" class="tile">
         <strong v-if="!review.ai_lab.usable">{{ t('admin.strategy.aiLabUnusable') }}</strong>
         <strong v-else>{{ t('admin.strategy.reviewLab', undefined, { job: review.ai_lab.job_id.slice(0, 8), net: review.ai_lab.net_ai_value_usdt, cost: review.ai_lab.actual_llm_cost_usd }) }}</strong>
@@ -145,7 +159,7 @@ watch([() => props.state, () => props.candidate, jobId, () => props.labJobId], a
         <span>{{ fmtDateTime(review.shadow.started_at_ms, activeTz) }} → {{ fmtDateTime(review.shadow.last_step_at_ms, activeTz) }}</span>
         <span>{{ t('admin.strategy.workbenchShadowReturn') }} {{ review.shadow.virtual_return_pct }}% · {{ t('admin.strategy.workbenchDrawdown') }} {{ review.shadow.max_drawdown_pct }}%</span>
         <span v-if="review.shadow.forward_ai_attribution && (review.shadow.forward_ai_attribution.settled_tracks_count > 0 || review.shadow.forward_ai_attribution.fail_closed_error_count > 0)" class="mono">
-          {{ t('admin.strategy.aiLabFwdShadowTitle') }} · Net {{ review.shadow.forward_ai_attribution.net_ai_value_usdt }} U · Precision {{ review.shadow.forward_ai_attribution.veto_precision_pct ?? '—' }}% · Errors {{ review.shadow.forward_ai_attribution.fail_closed_error_count }}
+          {{ t('admin.strategy.aiLabFwdShadowTitle') }} · Net {{ review.shadow.forward_ai_attribution.net_ai_value_usdt }} U · Early Exit {{ review.shadow.forward_ai_attribution.early_exit_count ?? 0 }} · Reduce {{ review.shadow.forward_ai_attribution.reduce_count ?? 0 }} · Errors {{ review.shadow.forward_ai_attribution.fail_closed_error_count }}
         </span>
         <details>
           <summary>{{ t('admin.strategy.workbenchShadowDivergences') }} · {{ review.shadow.divergence_count }}</summary>
@@ -162,6 +176,7 @@ watch([() => props.state, () => props.candidate, jobId, () => props.labJobId], a
 
 <style scoped>
 .review, .tile { display: grid; min-width: 0; gap: .65rem; padding: 1rem; border: 1px solid var(--ds-color-border-subtle); border-radius: var(--r-ctl); overflow-wrap: anywhere; }
+.handoff-tile { border-color: var(--warn-line); background-color: var(--warn-bg); }
 .review { grid-template-columns: minmax(0, 1fr); }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: .75rem; }
 .tile { align-content: start; font-variant-numeric: tabular-nums; }

@@ -7,6 +7,7 @@ import logging
 import sqlite3
 import time
 
+from .post_publish_chain import PURE_AI_DIAGNOSTIC_STAGES, classify_pure_ai_stage
 from .query_repo import entry_outcomes, minute_prices
 
 _MINUTE = 60_000
@@ -82,10 +83,19 @@ def entry_funnel(store, account: str, version: str | None = None, *, now_ms: int
     start = now - 86_400_000
     rows = entry_outcomes(store, account, start, now, version)
     counts, reasons, shadow = Counter(), Counter(), Counter()
+    divergence_counts = {stage: 0 for stage in PURE_AI_DIAGNOSTIC_STAGES}
     blocked = []
     for row in rows[:2000]:
         stage = _outcome(row)
         counts[stage] += 1
+        div_stage = classify_pure_ai_stage(row, [])
+        if stage == "filled":
+            div_stage = "filled"
+        elif stage in ("pending", "canceled"):
+            div_stage = "order_unfilled_or_ambiguous"
+        elif stage == "wait":
+            div_stage = "ai_wait"
+        divergence_counts[div_stage] = divergence_counts.get(div_stage, 0) + 1
         if stage == "gate_blocked":
             detail = row["reject_detail"] or ""
             reasons["direction" if detail.startswith("direction_pause:") else
@@ -111,6 +121,8 @@ def entry_funnel(store, account: str, version: str | None = None, *, now_ms: int
     return {
         "start_ms": start, "end_ms": now, "truncated": len(rows) > 2000,
         "entries": sum(counts.values()), "counts": dict(counts), "gate_reasons": dict(reasons),
+        "stage_taxonomy": list(PURE_AI_DIAGNOSTIC_STAGES),
+        "first_divergence_counts": divergence_counts,
         "shared_entries": sum(bool(r["shared"]) for r in rows[:2000]),
         "versions": len({r["strategy_version_id"] for r in rows[:2000]}),
         "shadow": {

@@ -5,17 +5,49 @@ from typing import Any
 
 from scripts.risk_constants import DEFAULTS
 
+# Parameters retained as AI prompt preference context & V3 research compatibility only.
+# Online AI-only trading does NOT use these keys as hard entry/exit rejection gates.
+ADVISORY_RISK_KEYS: frozenset[str] = frozenset({
+    "ASTRA_MIN_RISK_REWARD",
+    "ASTRA_MAX_RISK_REWARD",
+    "ASTRA_MIN_ENTRY_CONFIDENCE",
+    "ASTRA_CONFIDENCE_TIER_SIZING_ENABLED",
+    "ASTRA_LOW_CONF_RISK_SCALE",
+    "ASTRA_MID_CONF_THRESHOLD",
+    "ASTRA_HIGH_CONF_THRESHOLD",
+    "ASTRA_COUNTER_4H_RISK_SCALE",
+    "ASTRA_COUNTER_4H_MIN_CONFIDENCE",
+    "ASTRA_MACRO_COUNTER_FILTER",
+    "ASTRA_MACRO_COUNTER_MIN_CONFIDENCE",
+    "ASTRA_TIME_STOP_HOURS",
+    "ASTRA_TIME_STOP_ATR_BAND",
+    "ASTRA_TIME_DECAY_STOP_R",
+    "ASTRA_STOP_LOSS_ATR_MULT",
+    "ASTRA_MIN_STOP_LOSS_ATR_MULT",
+    "ASTRA_MAX_TAKE_PROFIT_ATR",
+    "ASTRA_MIN_SCALE_IN_PROFIT_RATIO",
+    "ASTRA_MIN_SCALE_IN_CONFIDENCE",
+    "ASTRA_SCALE_OUT_ENABLED",
+    "ASTRA_SCALE_OUT_RATIO",
+    "ASTRA_SCALE_OUT_TRIGGER_ATR",
+    "ASTRA_SCALE_OUT_LEGS_ENABLED",
+    "ASTRA_CHANDELIER_4H_EXIT",
+    "ASTRA_AI_CLOSE_MIN_HOLD_MINUTES",
+    "ASTRA_AI_CLOSE_EMERGENCY_CONFIDENCE",
+    "ASTRA_AI_CLOSE_MIN_PROFIT_R",
+})
+
 GROUPS = [
-    {"id": "exposure", "label": "仓位与敞口", "label_en": "Position & Exposure",
-     "desc": "控制同时持有多少仓、单边敞口多大、单个标的能吃掉多少保证金。"},
-    {"id": "exit_strategy", "label": "出场与分批止盈", "label_en": "Exit & Scale-Out",
-     "desc": "核心出场锁利机制：分批止盈开关、首批平仓比例、触发门槛（首屏核心风控）。"},
-    {"id": "per_trade", "label": "单笔风险门禁", "label_en": "Per-Trade Risk Gates",
-     "desc": "每一笔开仓在下单前必须通过的最低质量门槛。"},
-    {"id": "stop_loss", "label": "止损与熔断", "label_en": "Stops & Circuit Breaker",
-     "desc": "亏损兜底与时间兜底：日亏熔断、最长持仓时间、止损后冷静期。"},
-    {"id": "pyramiding", "label": "顺势金字塔加仓", "label_en": "Pyramiding Scale-In",
-     "desc": "浮盈加仓的三重门禁：次数、底仓浮盈、AI 置信度。设为 0 次即彻底禁止加仓。"},
+    {"id": "exposure", "label": "仓位、杠杆与组合敞口", "label_en": "Position, Leverage & Exposure",
+     "desc": "实时强制执行的本金防线：持仓槽位、同向敞口、单笔与单标保证金硬顶、杠杆区间及组合在险风险预算。"},
+    {"id": "per_trade", "label": "单笔风险预算与执行护栏", "label_en": "Per-Trade Budget & Execution",
+     "desc": "单笔 1R 资金预算、盘口点差/偏离/资金费率与限价护栏，以及 AI 决策调度周期（置信度/R:R/逆势项仅作 AI 偏好参考）。"},
+    {"id": "stop_loss", "label": "日亏熔断与止损冷静期", "label_en": "Circuit Breaker & Cooldowns",
+     "desc": "实时强制执行的日亏熔断线、止损同向/防反手冷静期与自进化样本门槛（时间止损项仅作 AI 偏好参考）。"},
+    {"id": "pyramiding", "label": "顺势加仓上限", "label_en": "Pyramiding Cap",
+     "desc": "实时强制执行的单标的最大加仓次数（且底仓须已保本；设为 0 即禁止加仓）。"},
+    {"id": "exit_strategy", "label": "委托有效性与退出偏好", "label_en": "Order Lifecycle & Exit Preferences",
+     "desc": "限价单超时/漂移撤单与止盈修改步长实时生效；机械分批止盈、吊灯退出与 AI 平仓冷却在纯 AI 模式下仅作偏好参考。"},
 ]
 
 _PARAMS: list[dict[str, Any]] = [
@@ -362,10 +394,11 @@ _HIGH_RISK_MOMENTUM_OVERRIDES = {
 
 SUITES: list[dict[str, Any]] = [
     {"id": "conservative", "name": "保守", "tagline": "本金安全优先 · 严格控制回撤",
-     "desc": "适合新手起步、小资金账户或高波动震荡行情。严格将杠杆限制在 2x~3x，单笔仓位最多占用 10% 保证金，"
-             "只参与 AI 置信度 ≥85% 的高确定性机会。单笔 1R 风险压降至 1%，单币累计集中度上限 20%，"
-             "最小盈亏比门槛提升至 1.8:1，止损冷静期延长至 60 分钟防反复磨损，禁止加仓，"
-             "单日亏损达到 3% 即刻熔断停机，全力保护本金防线。",
+     "desc": "适合新手起步、小资金账户或高波动行情。将杠杆限制在 2x~3x，单笔保证金上限 10%，单笔 1R 风险 1%，"
+             "单标累计保证金上限 20%（封顶 300 USDT），组合在险 2.0R，最多 3 仓（同向 2 仓），"
+             "禁止加仓，止损冷静期 60 分钟，单日亏损 3% 触发熔断。",
+     "desc_en": "Capital-first guardrails: 2x–3x leverage, 10% single-order / 20% single-asset margin caps, 1% 1R risk, "
+                "2.0R open risk budget, max 3 positions (2 same-side), no pyramiding, 60m stop cooldown, and 3% daily loss breaker.",
      "values": {
          "ASTRA_PORTFOLIO_RISK_BUDGET_USDT": 0.0,
          "ASTRA_MAX_CONCURRENT_POSITIONS": 3, "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 2,
@@ -387,16 +420,18 @@ SUITES: list[dict[str, Any]] = [
          "ASTRA_COUNTER_4H_MIN_CONFIDENCE": 85.0, "ASTRA_LIMIT_ORDER_TTL_MINUTES": 60,
          "ASTRA_LIMIT_ORDER_DRIFT_ATR": 1.4,
      }},
-    {"id": "balanced", "name": "均衡全天候", "tagline": "全天扫描 · 稳健分档风控与智能路由",
-     "desc": "2x–8x 分档杠杆，试探档从 62%（0.45R）起，单笔基准风险 1.5%，同向最多 2 仓，2.0×ATR 止损防插针，限价 15 分钟超时防接飞刀。"
-             "每 30 分钟决策，严格执行 4H 与大盘逆势守卫，事件哨兵可提前唤醒。",
+    {"id": "balanced", "name": "均衡全天候", "tagline": "稳健资金护栏与智能委托路由",
+     "desc": "2x–8x 杠杆区间，单笔 1R 风险 1.5%，同向最多 2 仓，组合在险 2.5R / 相关性 1.5R，"
+             "限价单 15 分钟超时防滞后成交，止损冷静期 60 分钟 / 防反手 45 分钟，每 30 分钟触发 AI 决策并保留事件唤醒。",
+     "desc_en": "Balanced capital guardrails: 2x–8x leverage, 1.5% 1R risk, max 2 same-side positions, 2.5R open / 1.5R correlated risk budgets, "
+                "15m limit TTL, 60m stop / 45m reverse-whipsaw cooldowns, 30m AI cadence with event wakeup and smart routing.",
      "order_mode": "smart",
      "values": {**{key: DEFAULTS[key] for key in _PRESET_PARAMS}, **_BALANCED_OVERRIDES}},
-    {"id": "aggressive", "name": "激进", "tagline": "高频活跃大单边 · 经验交易者专用",
-     "desc": "专为追求高周转率与大单边行情的资深交易者打造。杠杆区间放宽至 6x~9.9x，单笔仓位上限提升至 40%，"
-             "单笔 1R 风险放大至 4.5%，单币集中度放宽至 48%，盈亏比下限放宽至 1.4:1、上限拉伸至 4.0:1，"
-             "止损冷静期缩短至 15 分钟快速再上车。AI 准入门禁 65%，允许顺势金字塔加仓 2 次放大单边赢利，日亏熔断线设为 10%。"
-             "在承受合理回撤的前提下最大化波段收益弹性。",
+    {"id": "aggressive", "name": "激进", "tagline": "高周转大波段 · 经验交易者专用",
+     "desc": "适合经验交易者：杠杆区间 6x~9.9x，单笔保证金上限 40%，单笔 1R 风险 4.5%，单标累计保证金上限 48%，"
+             "组合在险 4.5R / 相关性 3.0R，同向最多 5 仓，保本后允许顺势加仓 2 次，止损冷静期 15 分钟，日亏熔断 10%。",
+     "desc_en": "High-beta guardrails: 6x–9.9x leverage, 40% order / 48% single-asset margin caps, 4.5% 1R risk, "
+                "4.5R open / 3.0R correlated risk budgets, up to 5 same-side slots, 2x breakeven pyramiding, 15m cooldown, and 10% daily breaker.",
      "values": {
          "ASTRA_PORTFOLIO_RISK_BUDGET_USDT": 0.0,
          "ASTRA_MAX_CONCURRENT_POSITIONS": 0, "ASTRA_MAX_SAME_DIRECTION_POSITIONS": 5,
@@ -419,13 +454,11 @@ SUITES: list[dict[str, Any]] = [
          "ASTRA_LIMIT_ORDER_DRIFT_ATR": 1.8,
      }},
     {"id": "high_risk_momentum", "name": "高弹性趋势进攻", "label_en": "High-Risk Momentum",
-     "tagline": "高弹性右尾趋势 · 5x–15x 杠杆与 3 次顺势滚仓",
-     "desc": "高风险高回报趋势突破与浮盈滚仓套件：单笔 1R 提高至 5.5%，杠杆 5x–15x（主流币 15x / 动量币 9x），"
-             "置信度分档 0.70R/0.85R/1.00R（60%/68%/75%），单笔保证金上限 48%、单标累计 65%，组合在险 6.0R / 相关性 4.5R；"
-             "关闭提前分批止盈并开启 4H 吊灯追踪，止盈上限放宽至 6.0R（8.5×ATR），保本后允许最多 3 次金字塔加仓，15% 日亏熔断。",
-     "desc_en": "High-risk momentum breakout and pyramiding suite: 5.5% 1R risk, 5x–15x tiered leverage (0.70R/0.85R/1.00R), "
-                "48% single-order / 65% single-asset margin caps, 6.0R open / 4.5R correlated risk budgets, pure 4H chandelier exit "
-                "(no early scale-out), up to 6.0R (8.5x ATR) targets, 3x breakeven pyramiding, and 15% daily loss breaker.",
+     "tagline": "高弹性趋势进攻 · 5x–15x 杠杆与 3 次顺势滚仓",
+     "desc": "高风险高回报资金护栏：单笔 1R 提至 5.5%，杠杆 5x–15x，单笔保证金上限 48%、单标累计 65%，"
+             "组合在险 6.0R / 相关性 4.5R，同向最多 4 仓，保本后允许最多 3 次加仓，15 分钟 AI 周期与智能路由，15% 日亏熔断。",
+     "desc_en": "High-risk capital guardrails: 5.5% 1R risk, 5x–15x leverage, 48% single-order / 65% single-asset margin caps, "
+                "6.0R open / 4.5R correlated risk budgets, max 4 same-side positions, 3x breakeven pyramiding, 15m AI cadence, and 15% daily breaker.",
      "order_mode": "smart",
      "values": {**{key: DEFAULTS[key] for key in _PRESET_PARAMS}, **_HIGH_RISK_MOMENTUM_OVERRIDES}},
     {"id": "diversified", "name": "多标的分散", "label_en": "Diversified Positions",
@@ -448,6 +481,7 @@ assert set(_INDEX) == set(DEFAULTS), (
 )
 for _p in _PARAMS:
     _p["default"] = DEFAULTS[_p["key"]]
+    _p["enforcement"] = "advisory" if _p["key"] in ADVISORY_RISK_KEYS else "enforced"
 
 HIGH_RISK_PHRASE = "HIGH RISK"
 HIGH_RISK_LIMITS: dict[str, float] = {

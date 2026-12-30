@@ -166,7 +166,7 @@ def test_migration_preserves_version_data_and_excludes_legacy_rollback(monkeypat
     state = workbench._read(workbench._path())
     state["active"][account] = old["id"]
     workbench._atomic_write_json(workbench._path(), state)
-    with pytest.raises(ValueError, match="Only LLM Portfolio"):
+    with pytest.raises(ValueError, match="Only AI strategy versions"):
         workbench.online_strategy(account)
     with pytest.raises(workbench.StrategyChanged):
         workbench.migrate_active_llm_strategy(account, expected="stale", actor="ops")
@@ -197,7 +197,8 @@ def test_llm_prompt_version_freezes_model_and_prompt(monkeypatch):
     })
     spec = workbench.freeze_draft(workbench.StrategyDraft(name="Candidate", mode="llm", prompt_instruction="wait if unclear"))
     profile["trading_system"] = "edited"
-    assert spec["cadence_minutes"] == 15
+    assert spec["cadence_minutes"] == 60
+    assert spec["mode"] == "llm_portfolio_v2"
     assert spec["prompt_snapshot"]["trading_system"] == "original"
     assert spec["prompt_override"] == "operator instruction\n\nwait if unclear"
     assert workbench.resolve_strategy_model(spec)["model"] == "example-model"
@@ -269,16 +270,18 @@ def test_rolling_validation_uses_full_curve_and_never_looks_ahead():
 
 
 def test_replay_prices_only_include_closed_signal_bars(monkeypatch, tmp_path):
+    from astra_backend import llm_manager
     from scripts import instrument_pool
 
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
     symbol = "BTC-USDT-SWAP"
     monkeypatch.setattr(instrument_pool, "load_instruments", lambda: [{"instId": symbol}])
+    rt = {"model": "deepseek-chat", "api_key": "k", "provider_id": "p", "base_url": "https://x.invalid", "api_format": "openai_chat"}
+    monkeypatch.setattr(llm_manager, "get_active_llm_runtime", lambda: dict(rt))
     start, end = _ms(date(2026, 6, 1)), _ms(date(2026, 6, 2))
-    version = workbench.save_version(workbench.freeze_draft(workbench.StrategyDraft.model_validate({
-        "name": "Only breakout", "mode": "quant",
-        "rules": {"long": [{"feature": "close_4h", "op": ">", "value": 110}]},
-    })))
+    version = workbench.save_version(workbench.freeze_draft(workbench.OnlineStrategyDraft(
+        name="Pure AI Closed Bar", cadence_minutes=240,
+    )))
     warehouse = MarketReplayWarehouse(tmp_path / DEFAULT_DB_PATH.name)
     higher = [[ts, 100, 101, 99, 100, 20] for ts in range(start - 100 * FOUR_HOURS_MS, end, FOUR_HOURS_MS)]
     higher[-2] = [end - 2 * FOUR_HOURS_MS, 100, 112, 99, 111, 20]
@@ -292,7 +295,31 @@ def test_replay_prices_only_include_closed_signal_bars(monkeypatch, tmp_path):
     request = ReplayRequest(version_ids=[version["id"]], start="2026-06-01", end="2026-06-02")
     risk = {"min_rr": 1.6, "max_rr": 10, "max_positions": 3, "max_direction": 2,
             "margin_ratio": 0.2, "leverage": 3, "risk_usdt": 0}
-    report = run_strategy_replay(request, venue="okx", risk=risk, progress=lambda _: None)
+
+    def _ai_breakout(messages, **_kw):
+        body = json.loads(messages[1]["content"])
+        insts = (body.get("canonical_snapshot") or {}).get("instruments") or []
+        px = float((insts[0] if insts else {}).get("price") or 0)
+        if px >= 111:
+            return {
+                "macro_assessment": "breakout",
+                "decisions": {
+                    symbol: {
+                        "action": "BUY_LONG",
+                        "execution_style": "market_ioc",
+                        "entry_price": px,
+                        "stop_loss_price": px - 5.0,
+                        "take_profit_price": px + 10.0,
+                        "confidence": 85,
+                        "leverage": 3,
+                    }
+                },
+            }, {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}
+        return {"macro_assessment": "wait", "decisions": {symbol: {"action": "WAIT"}}}, {
+            "prompt_tokens": 100, "completion_tokens": 30, "total_tokens": 130,
+        }
+
+    report = run_strategy_replay(request, venue="okx", risk=risk, progress=lambda _: None, llm_call_fn=_ai_breakout)
     manifest = report["market_manifest"][symbol]
     assert manifest["counts"]["15m"] == 96
     assert manifest["counts"]["4h"] == 106
@@ -325,6 +352,7 @@ def test_replay_prices_only_include_closed_signal_bars(monkeypatch, tmp_path):
 
 
 def test_trend_guard_replay_rejects_shock_breakouts(monkeypatch, tmp_path):
+    from astra_backend import llm_manager
     from scripts import instrument_pool
 
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
@@ -332,26 +360,29 @@ def test_trend_guard_replay_rejects_shock_breakouts(monkeypatch, tmp_path):
     start, end = _ms(date(2025, 10, 10)), _ms(date(2025, 10, 11))
     warehouse = MarketReplayWarehouse(tmp_path / DEFAULT_DB_PATH.name)
     monkeypatch.setattr(instrument_pool, "load_instruments", lambda: [{"instId": symbol}])
-    version_ids = []
-    for name, policy in (("original", "original"), ("guarded", "trend_guard_v1")):
-        spec = workbench.freeze_draft(workbench.StrategyDraft(name=name, mode="quant", entry_policy=policy))
-        version_ids.append(workbench.save_version(spec)["id"])
-    request = ReplayRequest(version_ids=version_ids, start="2025-10-10", end="2025-10-11")
+    rt = {"model": "deepseek-chat", "api_key": "k", "provider_id": "p", "base_url": "https://x.invalid", "api_format": "openai_chat"}
+    monkeypatch.setattr(llm_manager, "get_active_llm_runtime", lambda: dict(rt))
+    ver = workbench.save_version(workbench.freeze_draft(workbench.OnlineStrategyDraft(name="Geometry Guard", cadence_minutes=240)))
+    request = ReplayRequest(version_ids=[ver["id"]], start="2025-10-10", end="2025-10-11")
 
     higher = [[ts, 100, 101, 99, 100, 20] for ts in range(start - 100 * FOUR_HOURS_MS, end, FOUR_HOURS_MS)]
-    higher[-6] = [start, 100, 112, 99, 110, 20]
-    fast = []
-    for ts in range(start, end, BAR_MS):
-        fast.append([ts, 100, 101, 99, 100, 1])
-    fast[15] = [start + FOUR_HOURS_MS - BAR_MS, 100, 112, 99, 110, 1]
+    fast = [[ts, 100, 101, 99, 100, 1] for ts in range(start, end, BAR_MS)]
     warehouse.ingest_candles("okx", symbol, "4h", higher)
     warehouse.ingest_candles("okx", symbol, "15m", fast)
     risk = {"min_rr": 1.6, "max_rr": 10, "max_positions": 3, "max_direction": 2,
             "margin_ratio": 0.2, "leverage": 3, "risk_usdt": 0}
-    original, guarded = run_strategy_replay(request, venue="okx", risk=risk, progress=lambda _: None)["arms"]
-    assert original["metrics"]["total_trades"] == 1
-    assert guarded["metrics"]["total_trades"] == 0
-    assert guarded["decisions"]["entry_guard_volatility_shock"] == 1
+    # Pure-AI geometry guard rejects inverted stop_loss > entry for BUY_LONG without aborting the cycle
+    arm = run_strategy_replay(
+        request, venue="okx", risk=risk, progress=lambda _: None,
+        llm_call_fn=lambda **_kw: (
+            {"macro_assessment": "bad_geom", "decisions": {symbol: {
+                "action": "BUY_LONG", "execution_style": "market_ioc",
+                "entry_price": 100.0, "stop_loss_price": 105.0, "take_profit_price": 112.0, "confidence": 85,
+            }}},
+            {"prompt_tokens": 50, "completion_tokens": 30, "total_tokens": 80},
+        ),
+    )["arms"][0]
+    assert arm["metrics"]["total_trades"] == 0
 
 
 def test_diversified_entries_share_the_budget_and_locked_profit_releases_risk(monkeypatch):
@@ -405,7 +436,7 @@ def test_replay_diversified_fits_six_same_side_entries_in_three_r(monkeypatch, t
     from astra_backend import strategy_replay
 
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
-    version = {"id": "test", "name": "Portfolio breadth", "mode": "quant", "cadence_minutes": 240,
+    version = {"id": "test", "name": "Portfolio breadth", "mode": "llm_portfolio_v2", "cadence_minutes": 240,
                "exit_policy": "managed"}
     monkeypatch.setattr(strategy_replay, "get_version", lambda _: version)
     start = _ms(date(2026, 6, 1))
@@ -417,30 +448,42 @@ def test_replay_diversified_fits_six_same_side_entries_in_three_r(monkeypatch, t
     minutes = {symbol: fast for symbol in symbols}
     four_hours = {symbol: ([], []) for symbol in symbols}
     monkeypatch.setattr(strategy_replay, "_series", lambda *_: (minutes, four_hours, None, {}))
-    monkeypatch.setattr(strategy_replay, "compute_4h_features", lambda *_args, **_kwargs: {})
 
-    def signals(packages, *_args, **_kwargs):
-        return {}, [
-            {"instId": p["instId"], "action": "BUY_LONG", "confidence": 90,
-             "entry_price": 100, "stop_loss_price": 98, "take_profit_price": 104}
-            for p in packages
-        ], None
+    def _ai_all_long(**_kw):
+        return {
+            "macro_assessment": "broad rally",
+            "decisions": {
+                sym: {
+                    "action": "BUY_LONG",
+                    "execution_style": "market_ioc",
+                    "confidence": 90,
+                    "entry_price": 100.0,
+                    "stop_loss_price": 98.0,
+                    "take_profit_price": 104.0,
+                    "risk_weight_r": 1.0,
+                    "leverage": 5,
+                }
+                for sym in symbols
+            },
+        }, {"prompt_tokens": 100, "completion_tokens": 80, "total_tokens": 180}
 
-    monkeypatch.setattr(strategy_replay, "evaluate_rule_pool", signals)
     request = ReplayRequest(version_ids=["test"], start="2026-06-01", end="2026-06-02",
-                            initial_equity=5000, risk_ratio=0.02)
+                            initial_equity=5000, risk_ratio=0.02, cache_policy="bypass_read")
     risk = {"min_rr": 1.6, "max_rr": 2.8, "max_positions": 0, "margin_ratio": 0.2,
-            "leverage": 5, "risk_usdt": 0, "max_portfolio_open_r": 3}
+            "leverage": 5, "risk_usdt": 0, "max_portfolio_open_r": 3, "max_correlated_r": 6}
     for same_side, entry_r, expected in [(4, 1, 3), (6, 0.5, 6)]:
         report = run_strategy_replay(request, venue="okx", progress=lambda _: None,
+                                     llm_call_fn=_ai_all_long,
                                      risk={**risk, "max_direction": same_side, "max_initial_entry_r": entry_r})
         assert report["arms"][0]["metrics"]["total_trades"] == expected
 
 
 def test_persistent_replay_job_does_not_duplicate_a_running_worker(monkeypatch, tmp_path):
-    from astra_backend import strategy_replay_jobs
+    from astra_backend import llm_manager, strategy_replay_jobs
 
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    rt = {"model": "deepseek-chat", "api_key": "k", "provider_id": "p", "base_url": "https://x.invalid", "api_format": "openai_chat"}
+    monkeypatch.setattr(llm_manager, "get_active_llm_runtime", lambda: dict(rt))
     ready, finish = Event(), Event()
 
     def worker(_request, **kwargs):
@@ -450,7 +493,7 @@ def test_persistent_replay_job_does_not_duplicate_a_running_worker(monkeypatch, 
         return {"arms": []}
 
     monkeypatch.setattr(strategy_replay_jobs, "run_strategy_replay", worker)
-    version = workbench.save_version(workbench.freeze_draft(workbench.StrategyDraft(name="S4/S5", mode="quant")))
+    version = workbench.save_version(workbench.freeze_draft(workbench.OnlineStrategyDraft(name="AI Replay Job")))
     request = ReplayRequest(version_ids=[version["id"]], start="2026-06-01", end="2026-06-02")
     job = start_replay_job(request)
     try:

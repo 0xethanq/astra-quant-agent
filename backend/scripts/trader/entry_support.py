@@ -201,9 +201,9 @@ def resolve_confidence_tier_and_entry_plan(
         from astra_backend.strategy_workbench import ENTRY_STRATEGY_FIELDS, ENTRY_V2_PLAN_FIELDS
 
         entry_plan_fields += ENTRY_STRATEGY_FIELDS
-        if ai_decision.get("schema_version") in ("llm_portfolio_v2", "candidate_portfolio_v3", "quant_pure") or ai_decision.get("playbook"):
+        if ai_decision.get("schema_version") == "llm_portfolio_v2" or ai_decision.get("playbook"):
             entry_plan_fields += ENTRY_V2_PLAN_FIELDS
-    elif ai_decision.get("schema_version") in ("llm_portfolio_v2", "candidate_portfolio_v3", "quant_pure") or ai_decision.get("playbook"):
+    elif ai_decision.get("schema_version") == "llm_portfolio_v2" or ai_decision.get("playbook"):
         from astra_backend.strategy_workbench import ENTRY_V2_PLAN_FIELDS
 
         entry_plan_fields += ENTRY_V2_PLAN_FIELDS
@@ -671,9 +671,8 @@ def resolve_entry_guard_and_range_plan(
         return False, guard, None
 
     range_plan = None
-    v2_range = ai_decision.get("playbook") == range_playbook and any(
-        m in (ai_decision.get("schema_version"), ai_decision.get("strategy_mode"))
-        for m in ("llm_portfolio_v2", "candidate_portfolio_v3", "quant_pure")
+    v2_range = ai_decision.get("playbook") == range_playbook and (
+        "llm_portfolio_v2" in (ai_decision.get("schema_version"), ai_decision.get("strategy_mode"))
     )
     if v2_range:
         if curr_pos:

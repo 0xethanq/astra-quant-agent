@@ -19,6 +19,7 @@ _VERSION_RISK_FIELD_MAP: tuple[tuple[str, str, type], ...] = (
     ("ASTRA_MAX_PORTFOLIO_OPEN_RISK_R", "max_portfolio_open_r", float),
     ("ASTRA_MAX_INITIAL_ENTRY_RISK_R", "max_initial_entry_r", float),
     ("ASTRA_MAX_MARGIN_EQUITY_RATIO", "margin_ratio", float),
+    ("ASTRA_MIN_LEVERAGE", "min_leverage", float),
     ("ASTRA_MAX_LEVERAGE", "leverage", float),
     ("ASTRA_MAX_RISK_PER_TRADE_USDT", "risk_usdt", float),
     ("ASTRA_MAX_CORRELATED_RISK_R", "max_correlated_r", float),

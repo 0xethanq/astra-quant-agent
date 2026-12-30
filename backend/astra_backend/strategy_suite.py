@@ -9,16 +9,9 @@ from astra_backend.strategy_models import SuitePolicy
 
 def freeze_suite(spec: dict) -> dict:
     """Freeze local defaults once. Never mutate a previously published version."""
-    from astra_backend.playbook_registry import load_playbook_registry
     from astra_backend.strategy_workbench_risk import tighten_confidence_tiers
 
     policy = SuitePolicy.model_validate(spec.get("suite") or {}).model_dump(exclude_none=True)
-    if spec["mode"] in {"candidate_portfolio_v3", "quant_pure"}:
-        registry = load_playbook_registry()["playbooks"]
-        weights = policy["weights"]
-        for key, item in registry.items():
-            weights.setdefault(key, item["weight"])
-        policy["states"] = {key: policy["states"].get(key, row["state"].lower()) for key, row in registry.items()}
     spec["suite"] = policy
     snapshot = spec.get("risk_snapshot")
     if snapshot:
@@ -26,8 +19,9 @@ def freeze_suite(spec: dict) -> dict:
         if spec.get("cadence_minutes"):
             snapshot["ASTRA_AI_DECISION_INTERVAL_MINUTES"] = spec["cadence_minutes"]
         for key in spec.get("risk_overrides") or {}:
-            spec["risk_overrides"][key] = snapshot[key]
-    if spec.get("council_enabled") or spec.get("veto_mode") == "council_veto":
+            if key in snapshot:
+                spec["risk_overrides"][key] = snapshot[key]
+    if spec.get("council_enabled"):
         if not spec.get("council_draft"):
             from astra_backend.strategy_hub.exporter import _sanitized_council_payload
 
@@ -98,6 +92,7 @@ def within_limit(reference, limit, is_long: bool, bps: int) -> bool:
         ref, px = Decimal(str(reference)), Decimal(str(limit))
         if not ref.is_finite() or not px.is_finite() or min(ref, px) <= 0:
             return False
-        return (px - ref if is_long else ref - px) * 10000 <= ref * bps
+        adverse = px - ref if is_long else ref - px
+        return adverse * 10000 <= ref * bps
     except InvalidOperation:
         return False

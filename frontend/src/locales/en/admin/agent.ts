@@ -385,7 +385,7 @@ export const enAdminAgent = {
   slashPatrolPrompt: 'Review the latest patrol digest, live ops alerts, and Smart Amend / L2 / WS guardrails.',
   slashWhatifLabel: 'Evolution',
   slashWhatifDesc: 'What-If exits, causal lessons & queue',
-  slashWhatifPrompt: 'Inspect the What-If exit lab, causal lesson impacts, and v2 evolution proposal queue.',
+  slashWhatifPrompt: 'Inspect the What-If exit lab, causal lesson impacts, and evolution proposal queue.',
   cardAccountTitle: 'Account & Live Positions',
   cardEquity: 'Equity',
   cardAvail: 'Available',

@@ -1,4 +1,4 @@
-"""Portfolio replay for saved strategies using point-in-time public market data.
+"""Portfolio replay for saved AI strategies using point-in-time public market data.
 
 Implementation resides in `astra_backend.replay` submodules; this module is the
 stable facade consumed by `shadow_runner.py`, `strategy_replay_jobs.py`,
@@ -34,7 +34,6 @@ from astra_backend.replay.metrics import (  # noqa: F401
     compute_arm_comparison,
 )
 from astra_backend.replay.planner import (  # noqa: F401
-    allocate_legacy_bar_orders,
     build_bar_packages,
     build_orders_from_v2_plan,
     evaluate_post_close_reeval,
@@ -48,7 +47,6 @@ from astra_backend.sandbox.replay import PointInTimeReplayEngine  # noqa: F401
 from astra_backend.strategy_workbench import ROOT, get_version, resolve_strategy_model  # noqa: F401
 from astra_backend.trading_settings import config_path  # noqa: F401
 from scripts.factors.dual_engine import TREND_GUARD_V1, compute_4h_features  # noqa: F401
-from scripts.factors.strategy_rules import evaluate_rule_pool  # noqa: F401
 
 __all__ = [
     "BAR_MS",
@@ -77,12 +75,15 @@ __all__ = [
     "_sf",
     "_spec_values",
     "_trace_action_map",
+    "build_bar_packages",
     "build_orders_from_v2_plan",
+    "build_playbook_breakdown",
+    "build_replay_limitations",
     "calibrate_cost_model_from_trace",
     "compute_4h_features",
     "compute_arm_comparison",
     "config_path",
-    "evaluate_rule_pool",
+    "evaluate_post_close_reeval",
     "get_version",
     "resolve_strategy_model",
     "run_replay_preflight",

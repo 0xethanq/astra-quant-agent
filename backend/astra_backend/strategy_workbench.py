@@ -32,8 +32,6 @@ from astra_backend.strategy_models import (
     Feature as Feature,
     ENTRY_STRATEGY_FIELDS as ENTRY_STRATEGY_FIELDS,
     ONLINE_STRATEGY_MODE,
-    V3_STRATEGY_MODE,
-    QUANT_PURE_STRATEGY_MODE,
     ONLINE_STRATEGY_MODES,
     ENTRY_V2_PLAN_FIELDS as ENTRY_V2_PLAN_FIELDS,
     Condition as Condition,
@@ -87,19 +85,14 @@ def _is_online_strategy(version: dict) -> bool:
 
 def require_online_strategy(version: dict | None) -> dict:
     if not version or not _is_online_strategy(version):
-        raise ValueError("Only LLM Portfolio V2, Candidate Portfolio V3, or Quant Pure versions can run online")
+        raise ValueError("Only AI strategy versions can run online")
     return version
 
 
 def trading_strategy(version: dict | None) -> dict | None:
-    """Use one model contract online, including for previously activated research engines.
-
-    Keep the frozen version, account limits and model binding intact. Never use
-    candidate rules or a veto-only request to create executable orders.
-    """
+    """Use one AI model contract online, normalizing any archived record safely."""
     if version is None:
         return None
-    require_online_strategy(version)
     return {
         **version, "mode": ONLINE_STRATEGY_MODE, "schema_version": ONLINE_STRATEGY_MODE,
         "counter_4h_policy": "llm_decides", "exit_policy": "managed",
@@ -108,7 +101,7 @@ def trading_strategy(version: dict | None) -> dict | None:
 
 def _publishable_strategy(version: dict) -> dict:
     if version.get("mode") != ONLINE_STRATEGY_MODE:
-        raise ValueError("Only AI portfolio versions can be published. Quantitative versions are research-only.")
+        raise ValueError("Only AI strategy versions can be published.")
     return require_online_strategy(version)
 
 
@@ -281,69 +274,42 @@ def diff_versions(base_version_id: str, target_version_id: str) -> dict:
 
 
 def freeze_draft(draft: StrategyDraft) -> dict:
-    is_discretionary = draft.mode in {"llm", "llm_portfolio_v2"}
-    is_v3 = draft.mode == V3_STRATEGY_MODE
-    is_quant_pure = draft.mode == QUANT_PURE_STRATEGY_MODE
     spec = draft.model_dump()
-    if draft.entry_policy == "original":
-        spec.pop("entry_policy")
+    spec.pop("entry_policy", None)
     if draft.position_handoff == "isolate_legacy":
         spec.pop("position_handoff", None)
-    if draft.mode == ONLINE_STRATEGY_MODE:
-        spec["counter_4h_policy"] = "llm_decides"
-    elif draft.mode in {V3_STRATEGY_MODE, QUANT_PURE_STRATEGY_MODE} and draft.counter_4h_policy is None:
-        spec["counter_4h_policy"] = "strict_4h"
-    elif draft.counter_4h_policy is None:
-        spec.pop("counter_4h_policy", None)
+    spec["mode"] = ONLINE_STRATEGY_MODE
+    spec["schema_version"] = ONLINE_STRATEGY_MODE
+    spec["counter_4h_policy"] = "llm_decides"
+    spec["exit_policy"] = "managed"
     if draft.wakeup_policy is None:
         spec.pop("wakeup_policy", None)
     if draft.prompt_mode is None:
         spec.pop("prompt_mode", None)
     if draft.model_mode is None:
-        if draft.mode in ONLINE_STRATEGY_MODES and not (is_quant_pure or (is_v3 and draft.veto_mode == "deterministic")):
-            spec["model_mode"] = "follow_active"
-        else:
-            spec.pop("model_mode", None)
-    if draft.mode in {ONLINE_STRATEGY_MODE, V3_STRATEGY_MODE, QUANT_PURE_STRATEGY_MODE}:
-        spec["schema_version"] = draft.mode
-    elif draft.schema_version is None:
-        spec.pop("schema_version", None)
-    if is_quant_pure:
-        spec["veto_mode"] = "deterministic"
-        spec.pop("council_enabled", None)
-    elif not draft.council_enabled and not is_v3:
-        spec.pop("council_enabled", None)
-    if not draft.playbook_overrides:
-        spec.pop("playbook_overrides", None)
-    if not draft.allow_experimental_playbooks:
-        spec.pop("allow_experimental_playbooks", None)
-    if not draft.include_range_repricing:
-        spec.pop("include_range_repricing", None)
-    if not (is_v3 or is_quant_pure) and draft.veto_mode == "llm_veto":
-        spec.pop("veto_mode", None)
+        spec["model_mode"] = "follow_active"
+    spec["council_enabled"] = bool(draft.council_enabled)
+    for retired in (
+        "playbook_overrides",
+        "allow_experimental_playbooks",
+        "include_range_repricing",
+        "dynamic_weight_enabled",
+        "veto_mode",
+        "rules",
+    ):
+        spec.pop(retired, None)
     spec["name"] = draft.name.strip()
-    spec["cadence_minutes"] = draft.cadence_minutes or (
-        60 if draft.mode in {ONLINE_STRATEGY_MODE, V3_STRATEGY_MODE, QUANT_PURE_STRATEGY_MODE}
-        else (15 if is_discretionary else 240)
-    )
-    spec["exit_policy"] = draft.exit_policy or (
-        "managed" if (is_discretionary or is_v3 or is_quant_pure) else "chandelier"
-    )
-    needs_llm_binding = (
-        draft.mode not in {"quant", QUANT_PURE_STRATEGY_MODE}
-        and not (is_v3 and draft.veto_mode == "deterministic")
-    )
-    if needs_llm_binding:
-        from astra_backend.llm_manager import get_active_llm_runtime
+    spec["cadence_minutes"] = draft.cadence_minutes or 60
+    from astra_backend.llm_manager import get_active_llm_runtime
 
-        try:
-            runtime = get_active_llm_runtime()
-        except RuntimeError as exc:
-            raise ValueError("Configure a trading model before saving an LLM or hybrid version") from exc
-        if not (runtime.get("model") and runtime.get("api_key")):
-            raise ValueError("Configure a trading model before saving an LLM or hybrid version")
-        spec["model_binding"] = {key: runtime.get(key) for key in ("model", "provider_id", "api_format",
-                                                                 "reasoning_effort", "thinking_timeout")}
+    try:
+        runtime = get_active_llm_runtime()
+    except RuntimeError as exc:
+        raise ValueError("Configure a trading model before saving an AI strategy version") from exc
+    if not (runtime.get("model") and runtime.get("api_key")):
+        raise ValueError("Configure a trading model before saving an AI strategy version")
+    spec["model_binding"] = {key: runtime.get(key) for key in ("model", "provider_id", "api_format",
+                                                               "reasoning_effort", "thinking_timeout")}
     parent_id = (draft.parent_version_id or "").strip()
     if parent_id:
         spec["parent_version_id"] = parent_id
@@ -358,24 +324,19 @@ def freeze_draft(draft: StrategyDraft) -> dict:
         spec["risk_overrides"] = _coerce_risk_overrides(draft.risk_overrides)
     else:
         spec.pop("risk_overrides", None)
-    if spec.get("risk_overrides") or is_discretionary or is_v3 or is_quant_pure:
-        from astra_backend import risk_config
+    from astra_backend import risk_config
 
-        spec["risk_snapshot"] = {**risk_config.current_values(), **(spec.get("risk_overrides") or {})}
-    if is_discretionary or (is_v3 and draft.prompt_profile_id):
-        from scripts.ai_brain_trader import read_prompt_override
-        from scripts.prompt_library import active_profile, get_profile, resolve_profile
+    spec["risk_snapshot"] = {**risk_config.current_values(), **(spec.get("risk_overrides") or {})}
+    from scripts.ai_brain_trader import read_prompt_override
+    from scripts.prompt_library import active_profile, get_profile, resolve_profile
 
-        profile = resolve_profile(get_profile(draft.prompt_profile_id)) if draft.prompt_profile_id else active_profile()
-        spec["prompt_profile_id"] = profile["id"]
-        spec["prompt_snapshot"] = profile
-        spec["prompt_override"] = "\n\n".join(filter(None, (read_prompt_override(), draft.prompt_instruction)))
-    if draft.mode in ONLINE_STRATEGY_MODES:
-        from astra_backend.strategy_suite import freeze_suite
+    profile = resolve_profile(get_profile(draft.prompt_profile_id)) if draft.prompt_profile_id else active_profile()
+    spec["prompt_profile_id"] = profile["id"]
+    spec["prompt_snapshot"] = profile
+    spec["prompt_override"] = "\n\n".join(filter(None, (read_prompt_override(), draft.prompt_instruction)))
+    from astra_backend.strategy_suite import freeze_suite
 
-        return freeze_suite(spec)
-    spec.pop("suite", None)
-    return spec
+    return freeze_suite(spec)
 
 
 def _has_valid_llm_runtime(runtime: Any) -> bool:
@@ -384,13 +345,6 @@ def _has_valid_llm_runtime(runtime: Any) -> bool:
 
 def resolve_strategy_model(version: dict) -> dict:
     from astra_backend.llm_manager import get_active_llm_runtime, resolve_model_runtime
-
-    if version.get("mode") == QUANT_PURE_STRATEGY_MODE or (
-        version.get("mode") == V3_STRATEGY_MODE
-        and version.get("veto_mode") == "deterministic"
-        and not version.get("model_binding")
-    ):
-        return {}
 
     model_mode = str(version.get("model_mode") or "").strip().lower()
     binding = version.get("model_binding") or {}
@@ -444,10 +398,7 @@ def describe_strategy_model_status(version: dict | None) -> dict[str, Any]:
     model_mode = str(version.get("model_mode") or "").strip().lower() or None
     binding = version.get("model_binding") if isinstance(version.get("model_binding"), dict) else {}
     bound_model = str(binding.get("model") or "") or None
-    if mode == QUANT_PURE_STRATEGY_MODE or (
-        mode == V3_STRATEGY_MODE and version.get("veto_mode") == "deterministic" and not binding
-    ):
-        return {"status": "deterministic", "model_mode": model_mode, "bound_model": None, "effective_model": None}
+    _ = mode
     try:
         resolved = resolve_strategy_model(version)
     except (ValueError, RuntimeError):
@@ -535,17 +486,17 @@ def migrate_active_llm_strategy(account: str, *, expected: str, actor: str) -> d
         if spec.get("risk_overrides"):
             spec["risk_overrides"] = _coerce_risk_overrides(spec["risk_overrides"])
         spec.update(
-            name=f"{str(source['name'])[:76]} V2",
+            name=f"{str(source['name'])[:75]} (AI)",
             mode=ONLINE_STRATEGY_MODE,
             schema_version=ONLINE_STRATEGY_MODE,
             parent_version_id=expected,
-            counter_4h_policy=source.get("counter_4h_policy") or "strict_4h",
+            counter_4h_policy=source.get("counter_4h_policy") or "llm_decides",
             position_handoff="isolate_legacy",
         )
         OnlineStrategyDraft.model_validate({k: spec[k] for k in OnlineStrategyDraft.model_fields if k in spec})
         version = _store_version(state, spec)
         _record_activation(state, account, version["id"], actor=actor,
-                           reason="LLM Portfolio V2 migration", action="migrate")
+                           reason="AI strategy migration", action="migrate")
         _atomic_write_json(path, state)
         return version
 
@@ -588,7 +539,7 @@ def activate(
         if current != expected:
             raise StrategyChanged("The active strategy changed. Refresh before publishing.")
         if version_id is None:
-            raise ValueError("Select a V2 version to publish")
+            raise ValueError("Select an AI strategy version to publish")
         if version_id not in state["versions"]:
             raise ValueError("Strategy version not found")
         _verify_publish_prompt(state["versions"][version_id])
@@ -614,7 +565,7 @@ def rollback_to_version(
     reason: str = "",
 ) -> dict:
     if to_default:
-        raise ValueError("Rollback requires a saved V2 version")
+        raise ValueError("Rollback requires a saved AI strategy version")
     if target_version_id is None and steps < 1:
         raise ValueError("steps must be >= 1")
     path = _path()
@@ -633,7 +584,7 @@ def rollback_to_version(
         else:
             chain = _rollback_version_ids(state, account)
             if steps > len(chain):
-                raise ValueError(f"Only {len(chain)} prior V2 version(s) available for rollback")
+                raise ValueError(f"Only {len(chain)} prior AI strategy version(s) available for rollback")
             resolved = chain[steps - 1]
         _verify_publish_prompt(state["versions"][resolved])
         resolve_strategy_model(_publishable_strategy(state["versions"][resolved]))

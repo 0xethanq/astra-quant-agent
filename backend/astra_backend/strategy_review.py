@@ -63,7 +63,12 @@ def _shadow(account: str, candidate: str) -> dict | None:
                 "evidence_type",
                 "settled_tracks_count",
                 "open_tracks_count",
-                "veto_precision_pct",
+                "early_exit_count",
+                "early_exit_net_impact_usdt",
+                "reduce_count",
+                "reduce_net_impact_usdt",
+                "capital_guard_blocked_count",
+                "capital_guard_net_impact_usdt",
                 "gross_ai_impact_usdt",
                 "actual_llm_cost_usd",
                 "net_ai_value_usdt",
@@ -204,7 +209,7 @@ def _build_review_verdict(
 def _ai_lab(account: str, candidate: str, lab_job_id: str, gaps: list[str]) -> dict | None:
     job = read_review_lab_job(lab_job_id, account)
     report = job.get("report") or {}
-    if job.get("status") != "completed" or report.get("attribution_schema") != 2:
+    if job.get("status") != "completed" or report.get("attribution_schema") not in (2, 3):
         gaps.append("ai_lab_incomplete")
         return None
     if (report.get("account_scope") != account or report.get("venue") != account.partition(":")[0]
@@ -247,9 +252,74 @@ def _ai_lab(account: str, candidate: str, lab_job_id: str, gaps: list[str]) -> d
     }
 
 
+def build_handoff_preview(
+    account: str,
+    candidate_version: dict,
+    *,
+    baseline_version_id: str | None = None,
+) -> dict:
+    """Build read-only pre-publish in-flight position handoff and rollback guidance preview."""
+    handoff_mode = str(candidate_version.get("position_handoff") or "isolate_legacy")
+    venue = account.partition(":")[0] if ":" in account else ""
+    open_positions: list[dict] = []
+    unprotected_count = 0
+    try:
+        import astra_backend.dashboard_cache as _dash
+
+        cache = getattr(_dash, "CACHE_DATA", None)
+        rows = cache.get("positions") if isinstance(cache, dict) else []
+        for row in rows or ():
+            if not isinstance(row, dict):
+                continue
+            row_venue = str(row.get("venue") or "").strip().lower()
+            if venue and row_venue and row_venue != venue:
+                continue
+            inst_id = str(row.get("instId") or row.get("symbol") or "").strip()
+            if not inst_id:
+                continue
+            has_sl = bool(row.get("slTriggerPx") or row.get("sl_trigger_px") or row.get("stopLoss"))
+            has_tp = bool(row.get("tpTriggerPx") or row.get("tp_trigger_px") or row.get("takeProfit"))
+            if not has_sl:
+                unprotected_count += 1
+            open_positions.append({
+                "inst_id": inst_id,
+                "pos_side": str(row.get("posSide") or row.get("side") or "net"),
+                "notional_usdt": row.get("notionalUsd") or row.get("notional_usdt"),
+                "has_cloud_sl": has_sl,
+                "has_cloud_tp": has_tp,
+            })
+    except Exception:
+        open_positions = []
+
+    is_first_activation = baseline_version_id is None
+    behavior_summary = (
+        "接管在途持仓（adopt_existing）：下一周期由新 AI 策略统一评估现有持仓的减仓、移损与平仓。"
+        if handoff_mode == "adopt_existing"
+        else "隔离在途持仓（isolate_legacy）：新策略仅对新开仓生效，现有持仓保持原保护单，不会因版本切换触发自动平仓。"
+    )
+    rollback_note = (
+        "首次版本激活：回滚将恢复至系统内置默认策略；回滚仅切换版本指针，绝不自动平仓或撤回已成交订单，在途仓位需由人工或云端保护单处理。"
+        if is_first_activation
+        else f"若需回滚，可一键切回上一生效版本（{baseline_version_id}）；回滚仅切换版本指针，不会自动平仓在途持仓。"
+    )
+    return {
+        "account_scope": account,
+        "position_handoff": handoff_mode,
+        "open_positions_count": len(open_positions),
+        "unprotected_positions_count": unprotected_count,
+        "open_positions": open_positions[:20],
+        "behavior_summary": behavior_summary,
+        "is_first_activation": is_first_activation,
+        "rollback_target": baseline_version_id or "default(builtin)",
+        "rollback_guidance": rollback_note,
+        "auto_close_disabled": True,
+    }
+
+
 def strategy_review(account: str, candidate: str, job_id: str | None, *, lab_job_id: str | None = None) -> dict:
     state = list_versions(account)
     base = state["active_version"]
+    raw_candidate = get_version(candidate)
     target = _version(candidate)
     diff = diff_versions(base, candidate) if base else None
     gaps = []
@@ -271,6 +341,7 @@ def strategy_review(account: str, candidate: str, job_id: str | None, *, lab_job
     review = {
         "revision": state["review_revision"], "job_id": job_id,
         "account_scope": account, "baseline": baseline_meta, "candidate": target,
+        "position_handoff": str(raw_candidate.get("position_handoff") or "isolate_legacy"),
         "diff": _pick(diff, "field_diffs", "risk_diffs", "summary") if diff else None,
         "replay": replay, "shadow": shadow, "gaps": gaps, "verdict": verdict,
     }
@@ -278,7 +349,12 @@ def strategy_review(account: str, candidate: str, job_id: str | None, *, lab_job
         review["lab_job_id"] = lab_job_id
         review["ai_lab"] = ai_lab
     encoded = json.dumps(review, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return {**review, "review_id": hashlib.sha256(encoded.encode()).hexdigest()}
+    handoff_preview = build_handoff_preview(account, raw_candidate, baseline_version_id=base)
+    return {
+        **review,
+        "review_id": hashlib.sha256(encoded.encode()).hexdigest(),
+        "handoff_preview": handoff_preview,
+    }
 
 
 def activate_reviewed(account: str, candidate: str, *, expected: str | None, actor: str,

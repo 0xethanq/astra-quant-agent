@@ -14,7 +14,6 @@ from astra_backend import risk_config
 from astra_backend.strategy_workbench_risk import capped_value, tighten_confidence_tiers
 from astra_backend.trading_settings import config_path
 from astra_backend.editions import get_edition, localize_prompt_example_symbols
-from astra_backend.playbook_registry import PLAYBOOK_CATALOG
 from astra_backend.strategy_hub.schema import (
     AstraPackage,
     ImportOptions,
@@ -414,11 +413,10 @@ def inspect_validated_package(
         for pb in (pkg.payload.get("playbook_overrides") or {}).keys():
             if pb not in used_playbooks:
                 used_playbooks.append(pb)
-    unknown_playbooks = [pb for pb in used_playbooks if pb not in PLAYBOOK_CATALOG]
-    if unknown_playbooks:
-        errors.append(f"Unknown playbook(s): {', '.join(unknown_playbooks)}")
+        if pkg.payload.get("mode") != "llm_portfolio_v2":
+            errors.append("Legacy quant/rule strategy packages are retired in AstraQuant 2.0; import an AI strategy suite instead.")
 
-    supported_entry_policies = {"original", "trend_guard_v1", "dual_enhanced_v1"}
+    supported_entry_policies = {"original", "trend_guard_v1"}
     if pkg.kind == "strategy":
         declared_entry = str(pkg.payload.get("entry_policy") or "original").strip()
         if declared_entry and declared_entry not in supported_entry_policies:
@@ -443,13 +441,7 @@ def inspect_validated_package(
         if instr and localize_prompt_example_symbols(instr, edition) != instr:
             symbol_replacements += 1
 
-    needs_llm = pkg.compatibility.requires_llm
-    if pkg.kind == "strategy":
-        mode = str(pkg.payload.get("mode") or "")
-        veto = str(pkg.payload.get("veto_mode") or "llm_veto")
-        needs_llm = mode != "quant_pure" and not (mode == "candidate_portfolio_v3" and veto == "deterministic")
-    elif pkg.kind in {"prompt", "council"}:
-        needs_llm = True
+    needs_llm = True if pkg.kind in {"strategy", "prompt", "council"} else pkg.compatibility.requires_llm
 
     llm_ready = _llm_runtime_ready()
     if needs_llm and not llm_ready:
@@ -496,7 +488,7 @@ def inspect_validated_package(
             "requires_council": bool(
                 pkg.compatibility.requires_council
                 or pkg.kind == "council"
-                or (pkg.kind == "strategy" and (pkg.payload.get("council_enabled") or pkg.payload.get("veto_mode") == "council_veto"))
+                or (pkg.kind == "strategy" and pkg.payload.get("council_enabled"))
             ),
         },
         "symbol_localization": {

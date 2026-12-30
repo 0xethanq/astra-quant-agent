@@ -100,20 +100,17 @@ def test_task06_runtime_confirmation_and_first_divergence_trace_chain(tmp_path, 
     diag_ok = build_runtime_diagnostics(
         acct_a,
         trace_store=store,
-        parity_audit={"account_scope": acct_b, "intent_match_rate_pct": 99.0},
     )
     assert diag_ok["loaded_version_status"] == "confirmed"
     assert diag_ok["observed_version_id"] == ver_id
-    # Account B's parity audit is strictly excluded!
-    assert diag_ok["parity_audit"]["account_matched"] is False
-    assert diag_ok["parity_audit"]["status"] == "other_account_excluded"
+    assert "parity_audit" not in diag_ok
     # Raw prompts/snapshots never leak into diagnostics response
     assert "hidden_from_readonly" not in str(diag_ok)
     assert "do_not_leak" not in str(diag_ok)
 
     items = {it["inst_id"]: it for it in diag_ok["chains"][0]["items"]}
     assert items[symbol]["first_divergence_stage"] == "ai_fail_closed"
-    assert items["ETH-USDT-SWAP"]["first_divergence_stage"] == "quote_or_order_rejected"
+    assert items["ETH-USDT-SWAP"]["first_divergence_stage"] == "execution_quote_rejected"
     assert items["SOL-USDT-SWAP"]["first_divergence_stage"] == "filled"
     assert items["SOL-USDT-SWAP"]["position_uids"] == [pos_uid]
     assert "recent_ai_fail_closed" in diag_ok["anomalies"]

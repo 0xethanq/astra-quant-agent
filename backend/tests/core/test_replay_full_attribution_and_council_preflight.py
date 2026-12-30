@@ -76,9 +76,8 @@ def test_preflight_multiplies_calls_and_cost_by_council_seat_count(monkeypatch) 
     }
     ver = {
         "id": "ver-council",
-        "name": "Council V3",
-        "mode": "candidate_portfolio_v3",
-        "veto_mode": "council_veto",
+        "name": "Council AI",
+        "mode": "llm_portfolio_v2",
         "council_enabled": True,
         "cadence_minutes": 60,
     }
@@ -86,14 +85,7 @@ def test_preflight_multiplies_calls_and_cost_by_council_seat_count(monkeypatch) 
     monkeypatch.setattr(preflight_mod, "get_version", lambda _vid: dict(ver))
     monkeypatch.setattr(preflight_mod, "_series", lambda *_a, **_kw: (["BTC-USDT-SWAP"], {}, None, {}))
     monkeypatch.setattr(preflight_mod, "_load_replay_instrument_specs", lambda _s: {})
-    monkeypatch.setattr(preflight_mod, "_load_replay_oi", lambda *_a, **_kw: {})
-    monkeypatch.setattr(preflight_mod, "_load_replay_sub_bars_1m", lambda *_a, **_kw: {})
     monkeypatch.setattr(preflight_mod, "resolve_strategy_model", lambda _v: {"model": "deepseek-chat"})
-    monkeypatch.setattr(
-        preflight_mod,
-        "count_v3_eligible_windows",
-        lambda *_a, **_kw: {"regular_windows": 24, "eligible_windows": 10, "idle_windows": 14, "candidates_total": 15},
-    )
     monkeypatch.setattr(preflight_mod, "resolve_replay_council_config", lambda _v: council_cfg)
 
     req = ReplayRequest(
@@ -112,9 +104,9 @@ def test_preflight_multiplies_calls_and_cost_by_council_seat_count(monkeypatch) 
         account_scope="okx:demo:test",
     )
     arm = out["arms"][0]
-    # 2 enabled trader seats + 1 enabled CIO = 3 seats; base_window_calls = ceil(10 * 1.2) + 2 = 14 -> 14 * 3 = 42
+    # 2 enabled trader seats + 1 enabled CIO = 3 seats; 24 theoretical hourly windows * 3 seats = 72 calls
     assert arm["council_seats_count"] == 3
-    assert arm["estimated_calls_upper"] == 42
+    assert arm["estimated_calls_upper"] == 72
     assert not any("single-model approximation" in w for w in out["warnings"])
 
 

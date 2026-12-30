@@ -210,7 +210,6 @@ def _build_deterministic_markdown(
     health_score: int,
     ops_alerts: Dict[str, Any],
     conflicts: Dict[str, Any],
-    parity: Dict[str, Any],
     llm_cost: Dict[str, Any],
     funnel: Dict[str, Any],
     graduation: Dict[str, Any],
@@ -231,14 +230,6 @@ def _build_deterministic_markdown(
     conf_crit = int(conflicts.get("critical_count") or 0)
     conf_warn = int(conflicts.get("warning_count") or 0)
     lines.append(f"- **运维告警与冲突**：活跃运维告警 {ops_firing} 条；策略冲突 critical={conf_crit} / warning={conf_warn}")
-
-    if parity.get("has_report"):
-        lines.append(
-            f"- **实盘/回放对账**：核查 {parity.get('checked_cycles', 0)} 轮，意图一致率 {parity.get('intent_match_rate_pct', '--')}%，"
-            f"漂移告警 {parity.get('drift_alerts_count', 0)} 项"
-        )
-    else:
-        lines.append("- **实盘/回放对账**：暂无对账报告")
 
     cb = llm_cost.get("cost_breakdown") if isinstance(llm_cost.get("cost_breakdown"), dict) else {}
     totals = cb.get("totals") if isinstance(cb.get("totals"), dict) else {}
@@ -288,10 +279,6 @@ def run_copilot_patrol(
         c_map.get("conflicts") or (lambda: execute_read_tool("audit_strategy_conflicts", {})),
         {"ok": True, "critical_count": 0, "warning_count": 0, "conflicts": []},
     )
-    parity = _safe_call(
-        c_map.get("parity") or (lambda: execute_read_tool("inspect_parity_audit", {})),
-        {"has_report": False},
-    )
     llm_cost = _safe_call(
         c_map.get("llm_cost") or (lambda: execute_read_tool("inspect_llm_cost_breakdown", {"hours": 24})),
         {"ok": False},
@@ -334,15 +321,6 @@ def run_copilot_patrol(
                 "detail": str(c.get("detail") or ""),
             })
 
-    if parity.get("has_report") and int(parity.get("drift_alerts_count") or 0) > 0:
-        penalty += 12
-        findings.append({
-            "severity": "warning",
-            "category": "parity",
-            "title": "实盘与回放一致性漂移",
-            "detail": f"漂移告警 {parity.get('drift_alerts_count')} 项，一致率 {parity.get('intent_match_rate_pct', '--')}%",
-        })
-
     for eq_alert in execution_quality.get("alerts") or []:
         if isinstance(eq_alert, dict):
             sev = str(eq_alert.get("severity") or "warning")
@@ -375,7 +353,6 @@ def run_copilot_patrol(
         health_score=health_score,
         ops_alerts=ops_alerts,
         conflicts=conflicts,
-        parity=parity,
         llm_cost=llm_cost,
         funnel=funnel,
         graduation=graduation,
@@ -424,11 +401,6 @@ def run_copilot_patrol(
             "conflicts": {
                 "critical_count": int(conflicts.get("critical_count") or 0),
                 "warning_count": int(conflicts.get("warning_count") or 0),
-            },
-            "parity": {
-                "has_report": bool(parity.get("has_report")),
-                "intent_match_rate_pct": parity.get("intent_match_rate_pct"),
-                "drift_alerts_count": parity.get("drift_alerts_count", 0),
             },
             "graduation": graduation.get("summary") or {},
             "execution_quality": {

@@ -479,6 +479,34 @@ def dispatch_llm_and_persist_decisions(*,
 
         latency = round(time.time() - t0, 2)
         telemetry.finish("success", raw_res, output_chars=len(content))
+        try:
+            from astra_backend.attribution.live_forward import record_live_ai_interventions
+            from astra_backend.strategy_workbench import account_key as _fwd_account_key
+
+            usage_obj = (raw_res.get("usage") if isinstance(raw_res, dict) else {}) or {}
+            pt = int(usage_obj.get("prompt_tokens") or usage_obj.get("input_tokens") or 0)
+            ct = int(usage_obj.get("completion_tokens") or usage_obj.get("output_tokens") or 0)
+            cached = int(
+                (usage_obj.get("prompt_tokens_details") or {}).get("cached_tokens")
+                or usage_obj.get("cache_read_input_tokens")
+                or 0
+            )
+            rt_ctx = runtime_context if isinstance(runtime_context, dict) else {}
+            record_live_ai_interventions(
+                _fwd_account_key(),
+                strategy_version_id=(strategy.get("id") if isinstance(strategy, dict) else None),
+                position_management=pos_mgmt_list,
+                packages=packages,
+                live_positions=rt_ctx.get("live_positions") or (),
+                model_name=str(model_name or ""),
+                tokens_in=pt,
+                tokens_out=ct,
+                tokens_cached=cached,
+                equity_usdt=float(rt_ctx.get("equity_usdt") or 0.0),
+                now_ms=int(time.time() * 1000),
+            )
+        except Exception as fwd_exc:
+            _logger.debug("Live forward AI attribution recording skipped: %s", fwd_exc)
         _out_log.info(
             "[AI Brain Batch] ✅ 全标的池(%s 币种)全景决策完成 (耗时 %ss, 宏观基调: %s)",
             len(packages),
@@ -490,6 +518,19 @@ def dispatch_llm_and_persist_decisions(*,
 
     except Exception as e:
         telemetry.finish("failed", error=e)
+        try:
+            from astra_backend.attribution.live_forward import record_live_ai_interventions
+            from astra_backend.strategy_workbench import account_key as _fwd_account_key
+
+            record_live_ai_interventions(
+                _fwd_account_key(),
+                strategy_version_id=(strategy.get("id") if isinstance(strategy, dict) else None),
+                cycle_failed=True,
+                model_name=str(model_name or ""),
+                now_ms=int(time.time() * 1000),
+            )
+        except Exception as fwd_exc:
+            _logger.debug("Live forward fail-closed recording skipped: %s", fwd_exc)
         _out_log.error("[AI Brain Batch] Error in batch inference: %s", e)
         _record_cycle_health("failed", str(e))
         return None

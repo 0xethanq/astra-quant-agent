@@ -68,8 +68,6 @@ WORKBENCH_ROUTES = {
     ("/replays", "POST"),
     ("/replays/{job_id}", "GET"),
     ("/replays/{job_id}/attribution", "GET"),
-    ("/golden-scenarios", "GET"),
-    ("/golden-scenarios/{scenario_id}/compare", "POST"),
     ("/shadow", "GET"),
     ("/shadow/ai-attribution", "GET"),
     ("/shadow/start", "POST"),
@@ -85,13 +83,7 @@ WORKBENCH_ROUTES = {
     ("/trace/cycles/{cycle_id}", "GET"),
     ("/trace/cycles/{cycle_id}/market", "GET"),
     ("/trace/positions/{position_uid}", "GET"),
-    ("/parity-audit", "GET"),
-    ("/parity-audit/run", "POST"),
     ("/feature-graduation", "GET"),
-    ("/feature-graduation/golden-check", "POST"),
-    ("/playbooks", "GET"),
-    ("/playbooks/{playbook}/promote", "POST"),
-    ("/opportunity-funnel", "GET"),
 }
 
 #: 2026-10 显式移除的整段子路由（决策插件 CRUD + 沙箱试跑，共 8 条）。

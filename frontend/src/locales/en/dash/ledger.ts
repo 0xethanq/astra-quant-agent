@@ -183,7 +183,7 @@ export const enLedger = {
     strategyVersion: 'Strategy Version',
     strategyMode: 'Strategy Mode',
     exitPolicy: 'Exit Policy',
-    setupType: 'Setup / Playbook',
+    setupType: 'Setup / Strategy',
     thesis: 'Thesis Card',
     markPeak: 'Peak mark return and time',
     peakIdle: 'Peak to last observation',

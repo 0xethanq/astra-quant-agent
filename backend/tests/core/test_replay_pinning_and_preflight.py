@@ -66,13 +66,24 @@ def test_task01_replay_pins_account_suite_risk_across_account_switch(tmp_path, m
     set_account_risk_overrides(acct_a, {"ASTRA_MAX_LEVERAGE": 2})
     set_account_risk_overrides(acct_b, {"ASTRA_MAX_LEVERAGE": 5})
 
-    pkg = next(p for p in _starter_packages() if p["package_id"].endswith("/v3-core-dual-engine"))
+    pkg = next(p for p in _starter_packages() if p["package_id"].endswith("/ai-portfolio-core"))
     imported = import_package(pkg)
     ver_id = imported["imported_id"]
 
-    start, end = date(2026, 3, 1), date(2026, 3, 5)
+    start, end = date(2026, 3, 1), date(2026, 3, 3)
     wh = MarketReplayWarehouse(tmp_path / DEFAULT_DB_PATH.name)
     _seed_candles(wh, edition.venue, symbol, start, end)
+
+    monkeypatch.setattr(
+        llm_manager,
+        "execute_llm_request",
+        lambda *_a, **_kw: (
+            json.dumps({"macro_assessment": "ok", "decisions": {symbol: {"action": "WAIT", "confidence": 50}}}),
+            "stop",
+            {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150},
+            10,
+        ),
+    )
 
     # Pin job on disk as Account A without immediately running worker
     req = ReplayRequest(version_ids=[ver_id], symbols=[symbol], start=start, end=end, use_calibrated_costs=False)
@@ -229,7 +240,7 @@ def test_task07_review_flags_budget_halted_and_incomplete_llm_replays(tmp_path, 
     assert review["replay"]["arms"][0]["inference_coverage_pct"] == 75.0
 
 
-def test_task07_preflight_allows_v3_over_200_theoretical_windows_and_endpoint_works(tmp_path, monkeypatch):
+def test_task07_preflight_budget_and_endpoint_works(tmp_path, monkeypatch):
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
     _stub_offline_llm(monkeypatch)
     edition = get_edition()
@@ -239,11 +250,10 @@ def test_task07_preflight_allows_v3_over_200_theoretical_windows_and_endpoint_wo
     monkeypatch.setattr(instrument_pool, "load_instruments", lambda: [{"instId": symbol}])
 
     ver = save_version(freeze_draft(StrategyDraft(
-        name="V3 Long Window", mode="candidate_portfolio_v3",
-        cadence_minutes=60, exit_policy="chandelier", veto_mode="llm_veto",
+        name="Pure AI Window", mode="llm_portfolio_v2",
+        cadence_minutes=60, exit_policy="managed",
     )))
-    # 12 days at 60m = 288 theoretical windows (> 200), but flat synthetic data has 0 eligible candidates!
-    start, end = date(2026, 4, 1), date(2026, 4, 13)
+    start, end = date(2026, 4, 1), date(2026, 4, 5)
     wh = MarketReplayWarehouse(tmp_path / DEFAULT_DB_PATH.name)
     _seed_candles(wh, edition.venue, symbol, start, end)
 
@@ -255,16 +265,10 @@ def test_task07_preflight_allows_v3_over_200_theoretical_windows_and_endpoint_wo
         req, venue=edition.venue, risk=jobs._risk_snapshot(), warehouse=wh, account_scope=account,
     )
     assert pf["ready"] is True
-    assert pf["arms"][0]["theoretical_windows"] == 288
-    assert pf["arms"][0]["eligible_windows"] < 200
-    assert pf["arms"][0]["zero_token_idle_pct"] > 50.0
-
-    # Actual replay also succeeds without false 200-window rejection (zero API calls needed when no candidates)
-    called = {"n": 0}
+    assert pf["arms"][0]["theoretical_windows"] == 96
 
     def llm_stub(**kwargs):
-        called["n"] += 1
-        return {"macro_assessment": "ok", "veto_reviews": {}, "position_reviews": {}}, {
+        return {"macro_assessment": "ok", "decisions": {symbol: {"action": "WAIT", "confidence": 50}}}, {
             "prompt_tokens": 200, "completion_tokens": 50, "total_tokens": 250,
         }
 
@@ -273,9 +277,7 @@ def test_task07_preflight_allows_v3_over_200_theoretical_windows_and_endpoint_wo
         llm_call_fn=llm_stub, warehouse=wh, account_scope=account,
     )
     assert len(report["arms"]) == 1
-    assert report["arms"][0]["total_trace_points"] == 288
-    assert report["arms"][0]["trace_truncated"] is True
-    assert len(report["arms"][0]["decision_trace"]) == 200
+    assert report["arms"][0]["total_trace_points"] == 96
     assert "_full_decision_trace" not in report["arms"][0]
 
     # Verify HTTP preflight route enforces extra="forbid" and admin auth
@@ -285,7 +287,7 @@ def test_task07_preflight_allows_v3_over_200_theoretical_windows_and_endpoint_wo
     client = TestClient(app_mod.app)
     resp = client.post("/api/v1/admin/strategy-workbench/replay/preflight", json=req.model_dump(mode="json"))
     assert resp.status_code == 200
-    assert resp.json()["arms"][0]["theoretical_windows"] == 288
+    assert resp.json()["arms"][0]["theoretical_windows"] == 96
 
     bad = client.post(
         "/api/v1/admin/strategy-workbench/replay/preflight",
@@ -294,10 +296,7 @@ def test_task07_preflight_allows_v3_over_200_theoretical_windows_and_endpoint_wo
     assert bad.status_code == 422
 
 
-def test_task07_v3_failure_isolation_separates_fail_closed_errors_from_genuine_veto(tmp_path, monkeypatch):
-    from astra_backend.replay import simulator as sim_mod
-    from scripts.factors.opportunity_bundle import OpportunityBundle, OpportunityCandidate
-
+def test_task07_pure_ai_failure_isolation_tracks_failed_batches(tmp_path, monkeypatch):
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
     _stub_offline_llm(monkeypatch)
     edition = get_edition()
@@ -307,57 +306,20 @@ def test_task07_v3_failure_isolation_separates_fail_closed_errors_from_genuine_v
     monkeypatch.setattr(instrument_pool, "load_instruments", lambda: [{"instId": symbol}])
 
     ver = save_version(freeze_draft(StrategyDraft(
-        name="V3 Fail Isolation", mode="candidate_portfolio_v3",
-        cadence_minutes=240, exit_policy="chandelier", veto_mode="llm_veto",
+        name="AI Fail Isolation", mode="llm_portfolio_v2",
+        cadence_minutes=240, exit_policy="managed",
     )))
     start, end = date(2026, 5, 1), date(2026, 5, 3)
     wh = MarketReplayWarehouse(tmp_path / DEFAULT_DB_PATH.name)
     _seed_candles(wh, edition.venue, symbol, start, end)
 
-    # Emit one synthetic candidate on every V3 scan so LLM is invoked on every 4H bar
-    from scripts.factors import strategy_rules
-
-    def fake_bundle(packages, **kwargs):
-        px = float(packages[0]["price"])
-        cand = OpportunityCandidate(
-            candidate_id=f"c-{kwargs.get('as_of_ms')}",
-            inst_id=symbol,
-            name="BTC",
-            playbook="trend_breakout_4h",
-            direction="LONG",
-            timeframe="4H",
-            structure_state="BREAKOUT",
-            entry_price=px,
-            invalidation_price=px * 0.96,
-            target_price=px * 1.10,
-            hold_horizon_hours=48,
-            expected_gross_edge_bps=120.0,
-            expected_net_edge_bps=100.0,
-            net_rr_after_cost=2.5,
-            confidence=82.0,
-        )
-        return OpportunityBundle(
-            as_of_ms=int(kwargs.get("as_of_ms") or 0),
-            candidates=[cand],
-            shadow_candidates=[],
-            reevals=[],
-            btc_ret_14d_pct=2.0,
-        )
-
-    monkeypatch.setattr(strategy_rules, "evaluate_rule_pool_bundle", fake_bundle)
-
-    # Alternate: call 1 raises timeout (fail_closed_error), call 2 returns genuine VETO, rest return APPROVE
     call_idx = {"n": 0}
 
     def flaky_llm(**kwargs):
         call_idx["n"] += 1
         if call_idx["n"] == 1:
             raise TimeoutError("upstream timeout")
-        if call_idx["n"] == 2:
-            return {"macro_assessment": "risk", "veto_reviews": {symbol: {"verdict": "VETO", "summary_reason": "overextended"}}}, {
-                "prompt_tokens": 500, "completion_tokens": 80, "total_tokens": 580,
-            }
-        return {"macro_assessment": "ok", "veto_reviews": {symbol: {"verdict": "APPROVE", "summary_reason": "clean"}}}, {
+        return {"macro_assessment": "ok", "decisions": {symbol: {"action": "WAIT", "confidence": 60}}}, {
             "prompt_tokens": 500, "completion_tokens": 80, "total_tokens": 580,
         }
 
@@ -372,11 +334,7 @@ def test_task07_v3_failure_isolation_separates_fail_closed_errors_from_genuine_v
     arm = report["arms"][0]
     health = arm["inference_health"]
     assert health["failed_batches"] == 1
-    assert health["fail_closed_candidates"] == 1
-    assert health["genuine_veto"] == 1
-    assert health["genuine_approve"] >= 1
+    assert health["succeeded_batches"] >= 1
+    assert health["inference_coverage_pct"] < 100.0
     assert arm["decision_trace"][0]["decision_source"] == "fail_closed_error"
     assert arm["decision_trace"][0]["model_failed"] is True
-    assert arm["decision_trace"][1]["decision_source"] == "llm_live"
-    assert arm["decision_trace"][1]["veto_reviews"][symbol]["verdict"] == "VETO"
-    assert sim_mod is not None

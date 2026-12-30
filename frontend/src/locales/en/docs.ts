@@ -38,9 +38,9 @@ export const enDocs = {
     card1Pre: '',
     card1Post:
       'summarizes moving averages, VWAP deviations, CVD divergence, funding rates and order book imbalances across 15-minute, hourly and 4-hour intervals for the model.',
-    card2Title: 'V3 Multi-Playbook / Optional Council',
+    card2Title: 'Pure AI Portfolio / Optional Council',
     card2Body:
-      'Defaults to V3 multi-playbook quant-first routing (Zero-Token Idle on idle cycles + AI risk veto) and deterministic quant_pure, with an optional 4-seat Model Council.',
+      'An LLM evaluates closed-bar multi-timeframe structure and microstructure factors across the universe to propose entries, stops, and exits autonomously, with an optional multi-seat Model Council.',
     card3Title: '62 Risk Guardrails & Scale-Out TP',
     card3Body:
       'Per-trade 1R risk budget, min R:R floor, leverage caps, daily loss circuit breakers, and environment isolation are enforced in Python; Scale-Out realizes TP1 automatically and trails SL to breakeven.',

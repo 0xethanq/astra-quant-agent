@@ -6,11 +6,11 @@
 
 **Follow a trade from the first signal to the final fill.**
 
-A self-hosted terminal for OKX perpetuals. Define the setup and risk limits, let AI review candidates, and inspect what reached the exchange.
+A self-hosted Pure-AI perpetuals trading terminal for OKX. Let your LLM decide entries, sizing, and exits autonomously while Python enforces hard capital and cloud-protection guardrails.
 
 [Open the live dashboard](https://okx.astraquant.top/) · [Read AI decisions](https://okx.astraquant.top/decisions) · [Deployment guide](https://okx.astraquant.top/docs) · [简体中文](README.zh-CN.md)
 
-[![Version-v1.7.2](https://img.shields.io/badge/Version-v1.7.2_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
+[![Version-v2.0.0](https://img.shields.io/badge/Version-v2.0.0_GA-FF5E2B?style=flat-square)](https://okx.astraquant.top)
 [![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5_+_Vite_8-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
 [![Exchange](https://img.shields.io/badge/Exchange-OKX_V5_API-000000?style=flat-square)](https://www.okx.com)
@@ -28,11 +28,11 @@ Pick a contract in [AI decisions](https://okx.astraquant.top/decisions). Note th
 
 How can a trade gain 3.20 USDT before costs and lose 0.15 after settlement? [Reconcile one trade in two minutes](backend/docs/TRADE_CHECK.md) using a worked example. No account or installation needed.
 
-## Why did an approved signal never become an order?
+## Why did an AI proposal never become an order?
 
-Take **VWAP reclaim**. The 4h trend sets the direction. A 15m close back across the volume-weighted average on elevated volume creates a candidate. AI can approve it, reduce risk or veto it. Even after approval, a stale candle or a quote that moved too far cancels the entry.
+Every cycle, the AI engine evaluates closed-bar 4H/1H/15M trend structure, VWAP value areas, CVD divergence, funding rates, and open interest across the universe to propose entries, reductions, or exits. Even when the model proposes a trade, deterministic execution guardrails — leverage caps, 1R open-risk budget, daily drawdown breaker, quote geometry, or trading session windows — can reject the order before it reaches the exchange.
 
-On your own instance, open **Strategy Config → Suite Hub** to inspect the preset. Imports stay inactive. Review the optional risk settings and check decisions in a demo environment before going live. [Read the signal rules and rejection criteria](backend/docs/STRATEGY_STARTERS.md)
+On your own instance, open **Strategy Config → Suite Hub** to inspect the built-in Pure-AI starter suites. Imports stay inactive until you review effective guardrails and run demo shadow or historical replay checks. [Read the starter suites and guardrail criteria](backend/docs/STRATEGY_STARTERS.md)
 
 ## Architecture
 
@@ -43,30 +43,28 @@ OKX V5 (Candles · Orderbook · Funding · OI · Positions)
 Market Factors (backend/scripts/factors/okx_quant_factors.py · backend/scripts/brain/packages.py::QUANT_FACTOR_TIERS)
    │  4H/1H/15M trend structure · VWAP value area · CVD divergence · orderbook imbalance
    ▼
-Decision & Portfolio Core (backend/scripts/ai_brain_trader.py · backend/astra_backend/brain/portfolio_allocator.py)
-   │  V3 rule-first candidates (skip LLM when idle + AI risk review) · quant_pure · V2 dual-track · optional Council
+Pure-AI Decision Engine (backend/scripts/ai_brain_trader.py · backend/astra_backend/council/)
+   │  Single-model autonomous portfolio plan or optional Multi-Seat AI Model Council
    ▼
-Risk Checks (62 risk parameters, fail-closed · backend/scripts/risk_constants.py)
-   │  1R risk budget · leverage caps · min R:R · daily drawdown breaker · cooldown · environment isolation
+Hard Capital & Execution Guardrails (fail-closed · backend/scripts/risk_constants.py)
+   │  1R risk budget · leverage range · open/correlated R caps · daily loss breaker · cooldown · env isolation
    ▼
 Execution & Cloud Protection (backend/scripts/trader/)
-   │  smart (Post-Only maker -> IOC fallback) · limit · market
-   │  Two-leg Scale-Out (TP1 partial close + SL to breakeven + TP2 runner) · OKX cloud OCO brackets
+   │  smart (Post-Only maker -> IOC fallback) · limit · market · OKX cloud OCO brackets · 30s protection watchdog
    ▼
-Admin Control Plane (/admin/agent · /admin/strategy · /review)
-      Playbook stats · local replay & backtest · Shadow Runner · Diff approval & snapshot rollback
+Admin 2.0 Control Plane (/admin/agent · /admin/strategy · /review)
+      5-view Strategy Center · Pure-AI Replay & Attribution Lab · Forward Counterfactual Ledger · 8-stage Diagnostics
 ```
 
 ### Core Capabilities
 
-1. **AI Assistant (`/admin/agent`)**: Inspects live positions, recent order-funnel rejections, operational insights, risk conflicts, decision traces, and runtime logs via read-only tools. Every configuration change is staged as a **Diff Proposal** with an automatic **Pre-Apply Snapshot** and **Rollback**.
-2. **8-Tab Strategy Config (`/admin/strategy`)**:
-   - **Strategy Workbench**: New drafts default to `candidate_portfolio_v3`. Upgraded instances retain `llm_portfolio_v2` after reconciliation. Rule-only `quant_pure` is optional. The repository ships no seeded `strategy_versions.json`. Includes Playbook scorecards and promotion gates, Opportunity Funnel stats, versioned drafts/releases with Unified Diff, local historical replays (candles/mark/funding/OI with 1m intrabar SL/TP order checks and trace-calibrated costs), out-of-sample checks (Deflated Sharpe, CSCV PBO, weekly block bootstrap 95% CI, regime × symbol × session breakdown), fixed-scenario regression tests, **Shadow Runner**, and daily live-vs-replay parity audits.
-   - **Risk & Orders**: Risk presets (`conservative`, `balanced`, `aggressive`), `limit` / `market` / `smart` order routing, **Scale-Out (TP1/TP2 + breakeven SL)** toggle, correlation-adjusted open risk caps, and 62 risk parameters with conflict checks.
-   - **Model Council**: Optional multi-seat review (`Macro`, `Tech`, `Risk`, `CIO`) with per-seat model binding, reasoning effort controls, cycle budget limits, and fallback to the primary model.
-   - **Prompts**: Modular system/user prompt editor with locked safety rules and versioned profiles.
-   - **Memory & Review**: Automated post-trade review (`self_improvement_engine.py`) with rule validation filters and toggleable experience notes.
-   - **Windows & Jobs**: Business-timezone trading-session gates and on-demand jobs (review, reconciliation, parity audit, backup).
+1. **AI Assistant (`/admin/agent`)**: Inspects live positions, 8-stage decision funnels, operational insights, risk conflicts, decision traces, and runtime logs via read-only tools. Every configuration change is staged as a **Diff Proposal** with pre-publish in-flight position handoff preview, automatic **Pre-Apply Snapshot**, and **Rollback**.
+2. **5-View Strategy Center (`/admin/strategy`)**:
+   - **Overview**: Active strategy & global account/environment context strip, engine pause toggle, KPI summary, and shared-signal status.
+   - **Suite Hub**: Built-in Pure-AI starter suites (`AI Portfolio Core`, `AI 4H Trend Swing`, `AI Multi-Seat Momentum Council`), `.astra` signed package import/export, and community sharing.
+   - **Research & Replay**: Single-engine Pure-AI drafts and single-factor server-side cloning, Zero-Token Budget Preflight, historical replay (candles/mark/funding/OI with 1m intrabar SL/TP ordering and trace-calibrated costs), **Pure-AI Attribution Lab** (blind anonymized anti-leakage audit, multi-trial repeat stability, multi-seat Council replay, baseline A/B with paired weekly Bootstrap 95% CI, net PnL after actual LLM cost, break-even equity, and knowledge-cutoff split), plus What-If exit analysis.
+   - **Publish & History**: Pre-publish review drawer with live in-flight position handoff preview (`isolate_legacy` vs `adopt_existing`), **Live & Shadow Zero-Leakage Forward Counterfactual Attribution**, 8-stage first-divergence runtime diagnostics, and multi-step rollback.
+   - **Advanced Settings**: Sub-views for **Risk & Orders** (enforced hard guardrails separated from collapsed AI preference context), **Prompts**, **Model Council**, **Memory & Review**, **Windows & Jobs**, and **Factors**.
 3. **Single-Venue Isolation & Pinned Releases**: Independent single-venue editions for OKX V5, Gate V4, and Binance USDⓈ-M; separate encrypted keystores and `.env` execution gates; manifest-verified stable releases and host upgrade scripts.
 
 ---
@@ -141,7 +139,7 @@ To deploy and run AstraQuant on your own machine or server:
 
 | Requirement | Details (aligned with current codebase & `setup_wizard.py`) |
 |---|---|
-| Release version | [1.7.2 · Features and upgrade notes](backend/docs/INSIGHTS.md). For stable installs, fetch the pinned `tag` and `commit` from the [OKX stable manifest](https://astraquant.top/updates/v1/okx/stable.json) |
+| Release version | [1.8.0 · Features and upgrade notes](backend/docs/INSIGHTS.md). For stable installs, fetch the pinned `tag` and `commit` from the [OKX stable manifest](https://astraquant.top/updates/v1/okx/stable.json) |
 | Runtime | **Docker + Docker Compose** (image bundles Node 26 + Python 3.14), plus host **Python 3.14** to run the setup wizard |
 | Admin password | `ASTRA_ADMIN_TOKEN` (12–128 chars containing letters and digits; leave blank in the wizard to auto-generate a 24-char password) |
 | LLM credentials | OpenAI-compatible `LLM_API_KEY` (wizard presets: DeepSeek / OpenRouter / OpenAI / SiliconFlow / Custom Base URL; optional during wizard, can be configured later at `/admin/llm`) |
