@@ -113,27 +113,6 @@ const bandFacts = () => [
           <RefreshCw :size="14" :class="loading && 'animate-spin shrink-0'" />
           <span>{{ t('admin.llm.refreshStatus') }}</span>
         </button>
-        <button
-          type="button"
-          class="btn btn-ghost btn-sm"
-          :disabled="testAllLoading"
-          :title="t('admin.llm.testAllTitle')"
-          @click="testAllModels()"
-        >
-          <ShieldAlert :size="14" :class="testAllLoading && 'animate-spin shrink-0'" />
-          <span>{{ testAllLoading ? t('admin.llm.testingAll') : t('admin.llm.testAll') }}</span>
-        </button>
-        <button
-          v-if="deadModelIds.length"
-          type="button"
-          class="btn btn-ghost btn-sm is-danger"
-          :disabled="cleanupLoading"
-          :title="t('admin.llm.cleanupDeadTitle')"
-          @click="cleanupDeadModels()"
-        >
-          <X :size="14" />
-          <span>{{ t('admin.llm.cleanupDead', undefined, { n: deadModelIds.length }) }}</span>
-        </button>
         <button type="button" class="btn btn-primary btn-sm" :title="t('admin.llm.addProviderTitle')" @click="openAddProviderModal">
           <Plus :size="14" />
           <span>{{ t('admin.llm.addProvider') }}</span>
@@ -159,9 +138,6 @@ const bandFacts = () => [
           <h2 class="card-title"><ShieldAlert :size="15" />{{ t('admin.llm.resilienceTitle') }}</h2>
         </div>
         <div class="pv-head-actions">
-          <span class="badge mono">
-            {{ t('admin.llm.attemptsChip', undefined, { n: cfg?.request_attempts || 3, m: (cfg?.fallback_model_ids || []).length }) }}
-          </span>
           <button type="button" class="btn btn-primary btn-sm" :disabled="savingSettings" @click="saveGlobalSettings">
             <RefreshCw v-if="savingSettings" :size="14" class="animate-spin shrink-0" />
             <Save v-else :size="14" />
@@ -281,6 +257,27 @@ const bandFacts = () => [
       <header class="card-head">
         <h2 class="card-title"><Server :size="15" />{{ t('admin.llm.providersTitle') }}</h2>
         <div class="pv-head-actions">
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            :disabled="testAllLoading"
+            :title="t('admin.llm.testAllTitle')"
+            @click="testAllModels()"
+          >
+            <ShieldAlert :size="14" :class="testAllLoading && 'animate-spin shrink-0'" />
+            <span>{{ testAllLoading ? t('admin.llm.testingAll') : t('admin.llm.testAll') }}</span>
+          </button>
+          <button
+            v-if="deadModelIds.length"
+            type="button"
+            class="btn btn-ghost btn-sm is-danger"
+            :disabled="cleanupLoading"
+            :title="t('admin.llm.cleanupDeadTitle')"
+            @click="cleanupDeadModels()"
+          >
+            <X :size="14" />
+            <span>{{ t('admin.llm.cleanupDead', undefined, { n: deadModelIds.length }) }}</span>
+          </button>
           <div class="pv-search focus-ring">
             <Search :size="14" />
             <input

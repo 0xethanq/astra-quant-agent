@@ -5,7 +5,6 @@ import { useLlmCtx } from './injection';
 
 const { t } = useI18n();
 const {
-  cfg,
   reasoningEffortInput,
   saveGlobalSettings,
   savingSettings,
@@ -39,7 +38,6 @@ const EFFORT_PRESETS = [
         <h2 class="card-title"><Clock :size="15" />{{ t('admin.llm.globalTimeoutTitle') }}</h2>
       </div>
       <div class="lg-head-actions">
-        <span class="badge mono">{{ t('admin.llm.currentLimit', undefined, { n: cfg?.thinking_timeout || 120 }) }}</span>
         <button type="button" class="btn btn-primary btn-sm" :disabled="savingSettings" @click="saveGlobalSettings">
           <RefreshCw v-if="savingSettings" :size="14" class="animate-spin shrink-0" />
           <Save v-else :size="14" />
@@ -47,19 +45,6 @@ const EFFORT_PRESETS = [
         </button>
       </div>
     </header>
-
-    <div class="lg-body">
-      <div class="lg-kv">
-        <span class="form-label">{{ t('admin.llm.activeModel') }}</span>
-        <span class="lg-kv-v mono" :class="cfg?.active_model_id ? 'is-accent' : 'is-off'">
-          {{ cfg?.active_model_id || t('admin.llm.notSelected') }}
-        </span>
-      </div>
-      <div class="lg-kv">
-        <span class="form-label">{{ t('admin.llm.effort') }}</span>
-        <span class="lg-kv-v mono">{{ (reasoningEffortInput || cfg?.active_reasoning_effort || 'HIGH').toUpperCase() }}</span>
-      </div>
-    </div>
 
     <div class="lg-field">
       <div class="lg-field-head">
@@ -135,39 +120,6 @@ const EFFORT_PRESETS = [
   align-items: center;
   gap: var(--ds-space-2);
   flex-wrap: wrap;
-}
-.lg-body {
-  display: grid;
-  grid-template-columns: 1fr;
-  border-bottom: 1px solid var(--ds-color-border-subtle);
-}
-@media (min-width: 700px) {
-  .lg-body {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-.lg-kv {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--ds-space-3);
-  padding: var(--ds-space-3) var(--ds-space-5);
-}
-@media (min-width: 700px) {
-  .lg-kv + .lg-kv {
-    border-left: 1px solid var(--ds-color-border-subtle);
-  }
-}
-.lg-kv-v {
-  font-size: var(--text-base);
-  color: var(--ds-color-text-primary);
-  overflow-wrap: anywhere;
-}
-.lg-kv-v.is-accent {
-  color: var(--ds-color-brand);
-}
-.lg-kv-v.is-off {
-  color: var(--ds-color-text-placeholder);
 }
 .lg-field {
   padding: var(--ds-space-4) var(--ds-space-5);

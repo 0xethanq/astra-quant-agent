@@ -181,9 +181,6 @@ const activeBrainLabel = computed(() => {
   const llm = stateSummary.value?.llm;
   return llm?.active_model_name || llm?.active_model_id || '—';
 });
-const envBadgeClass = computed(() =>
-  stateSummary.value?.environment === 'live' ? 'badge-warn' : 'badge-accent',
-);
 const isTradingPaused = computed(() => Boolean(stateSummary.value?.trading_paused));
 
 const proposalMap = computed(() => {
@@ -1126,9 +1123,6 @@ onBeforeUnmount(() => {
     <Teleport defer to="#agent-toolbar">
       <div class="ag-topbar" role="group" :aria-label="t('admin.agent.runtimeStripAria')">
         <h1 class="text-sm truncate">{{ t('admin.agent.title') }}</h1>
-        <span class="badge mono shrink-0" :class="envBadgeClass">
-          {{ String(stateSummary?.environment || '—').toUpperCase() }}
-        </span>
       </div>
     </Teleport>
 

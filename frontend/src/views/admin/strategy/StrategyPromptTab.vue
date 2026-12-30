@@ -203,7 +203,7 @@ onMounted(loadPromptDetails);
         <div>
           <h2 class="card-title">{{ t('admin.strategy.promptProfilesTitle') }}</h2>
         </div>
-        <span class="badge mono">{{ activeProfileId || '—' }}</span>
+        <span class="badge" :title="activeProfileId || undefined">{{ activeProfileObj?.name || activeProfileId || '—' }}</span>
       </header>
       <div class="wb-panel-body">
         <div class="st-profile-list">
@@ -215,8 +215,7 @@ onMounted(loadPromptDetails);
           >
             <div class="wb-setting-meta">
               <div class="st-title-line">
-                <strong>{{ p.name || p.id }}</strong>
-                <span class="badge mono">{{ p.id }}</span>
+                <strong :title="p.id">{{ p.name || p.id }}</strong>
                 <span v-if="p.id === activeProfileId" class="badge badge-up">{{ t('admin.strategy.promptActiveBadge') }}</span>
               </div>
               <span v-if="p.description" class="wb-setting-desc">{{ p.description }}</span>
@@ -299,8 +298,7 @@ onMounted(loadPromptDetails);
         <div v-for="m in tradingModules" :key="m.id" class="st-mod-card">
           <div class="st-mod-head">
             <div class="st-title-line">
-              <strong>{{ m.title || m.id }}</strong>
-              <span class="badge mono">{{ m.id }}</span>
+              <strong :title="m.id">{{ m.title || m.id }}</strong>
               <span v-if="m.locked" class="badge badge-warn">{{ t('admin.strategy.promptLockedBadge') }}</span>
             </div>
             <div class="st-row-actions">

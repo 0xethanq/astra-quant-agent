@@ -251,8 +251,8 @@ onMounted(() => {
           <div class="sp-card-head">
             <strong>{{ ver.name }}</strong>
             <span class="badge badge-accent">{{ t('admin.strategy.plazaLocalVersionBadge') }}</span>
-            <span class="badge mono">{{ ver.mode }}</span>
-            <span class="badge mono">{{ ver.source_meta?.signature_status || 'unsigned' }}</span>
+            <span class="badge">{{ t(`admin.strategy.workbenchMode.${ver.mode}`, ver.mode) }}</span>
+            <span class="badge">{{ t(`admin.strategy.hubSignature.${ver.source_meta?.signature_status || 'unsigned'}`) }}</span>
           </div>
           <p class="sp-muted mono">
             {{ t('admin.strategy.hubSourceBadge', undefined, {

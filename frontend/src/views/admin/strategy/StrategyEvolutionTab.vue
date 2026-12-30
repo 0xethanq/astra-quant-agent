@@ -279,9 +279,9 @@ onMounted(loadEvolutionAndMemory);
           <label class="field-stack">
             <span class="form-label">{{ t('admin.strategy.evoReasoningLabel') }}</span>
             <select v-model="reasoningEffort" class="field" :aria-label="t('admin.strategy.evoReasoningLabel')" :disabled="!isSuperadmin">
-              <option value="low">low</option>
-              <option value="medium">medium</option>
-              <option value="high">high</option>
+              <option value="low">{{ t('admin.strategy.effortOptions.low') }}</option>
+              <option value="medium">{{ t('admin.strategy.effortOptions.medium') }}</option>
+              <option value="high">{{ t('admin.strategy.effortOptions.high') }}</option>
             </select>
           </label>
           <label class="field-stack">
@@ -291,8 +291,8 @@ onMounted(loadEvolutionAndMemory);
           <label class="field-stack">
             <span class="form-label">{{ t('admin.strategy.evoDepthLabel') }}</span>
             <select v-model="analysisDepth" class="field" :aria-label="t('admin.strategy.evoDepthLabel')" :disabled="!isSuperadmin">
-              <option value="standard">standard</option>
-              <option value="deep">deep</option>
+              <option value="standard">{{ t('admin.strategy.evoDepthOptions.standard') }}</option>
+              <option value="deep">{{ t('admin.strategy.evoDepthOptions.deep') }}</option>
             </select>
           </label>
           <label class="field-stack">

@@ -35,6 +35,14 @@ const metrics = [
   ['estimated_cost_usd', 'workbenchModelCost', ''],
 ] as const;
 
+function handoffText(mode?: string) {
+  const code = String(mode || '').trim();
+  if (!code) return '—';
+  const key = `admin.strategy.handoffLabel.${code}`;
+  const label = t(key);
+  return label === key ? code : label;
+}
+
 watch([() => props.state, () => props.candidate, jobId, () => props.labJobId], async ([state, candidate, id, labId], _, onCleanup) => {
   if (props.recorded) return;
   let current = true;
@@ -59,7 +67,6 @@ watch([() => props.state, () => props.candidate, jobId, () => props.labJobId], a
   <section class="review" :aria-label="t('admin.strategy.reviewTitle')" :aria-busy="!review && !failed">
     <div class="flex flex-wrap items-center gap-2">
       <h3>{{ t('admin.strategy.reviewTitle') }}</h3>
-      <span class="badge mono">{{ state.account_scope }}</span>
       <span v-if="review?.verdict" class="badge" :class="reviewVerdictBadgeClass(review.verdict.status)">
         {{ t(`admin.strategy.reviewVerdict.${review.verdict.status}`) }}
       </span>
@@ -98,7 +105,7 @@ watch([() => props.state, () => props.candidate, jobId, () => props.labJobId], a
       <div v-if="review.handoff_preview" class="tile handoff-tile">
         <div class="flex flex-wrap items-center gap-2">
           <strong>{{ t('admin.strategy.handoffPreviewTitle') }}</strong>
-          <span class="badge mono">{{ review.handoff_preview.position_handoff }}</span>
+          <span class="badge" :title="review.handoff_preview.position_handoff">{{ handoffText(review.handoff_preview.position_handoff) }}</span>
           <span class="badge mono" :class="review.handoff_preview.open_positions_count > 0 ? 'badge-warn' : 'badge-up'">
             {{ t('admin.strategy.handoffOpenPositions', undefined, { count: review.handoff_preview.open_positions_count }) }}
           </span>

@@ -870,4 +870,26 @@ export const zhAdminStrategy = {
     recent_ai_fail_closed: '近期有模型闭环拒单',
     recent_data_unavailable: '近期行情数据不可用',
   },
+  handoffLabel: {
+    isolate_legacy: '隔离旧仓',
+    adopt_existing: '接管旧仓',
+  },
+  effectiveProfileSummary: '每 {cadence} 分钟 · {handoff} · {routing}',
+  effectiveCouncilOn: '委员会开启',
+  runtimeLiveAiNet: '实时 AI 净值 {val} U',
+  riskSuiteCustom: '自定义',
+  councilConsensusOptions: {
+    standard: '标准共识',
+    cross_examination: '交叉质询',
+    debate: '多轮辩论',
+  },
+  effortOptions: {
+    low: '低',
+    medium: '中',
+    high: '高',
+  },
+  evoDepthOptions: {
+    standard: '标准',
+    deep: '深度',
+  },
 };

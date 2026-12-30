@@ -27,6 +27,14 @@ const enforcedRows = computed(() =>
 const advisoryRows = computed(() =>
   filteredRows.value.filter((r) => r.enforcement === 'advisory'),
 );
+
+function handoffText(mode?: string) {
+  const code = String(mode || '').trim();
+  if (!code) return '—';
+  const key = `admin.strategy.handoffLabel.${code}`;
+  const label = t(key);
+  return label === key ? code : label;
+}
 </script>
 
 <template>
@@ -50,11 +58,13 @@ const advisoryRows = computed(() =>
       </template>
     </div>
     <div v-if="effectiveSettings" class="eff-table-wrap">
-      <p class="eff-muted mono">
-        cadence={{ effectiveSettings.execution_profile.cadence_minutes }}m ·
-        handoff={{ effectiveSettings.execution_profile.position_handoff }} ·
-        routing={{ effectiveSettings.execution_profile.routing }}
-        <template v-if="effectiveSettings.execution_profile.council_enabled"> · council=ON</template>
+      <p class="eff-muted">
+        {{ t('admin.strategy.effectiveProfileSummary', undefined, {
+          cadence: effectiveSettings.execution_profile.cadence_minutes,
+          handoff: handoffText(effectiveSettings.execution_profile.position_handoff),
+          routing: effectiveSettings.execution_profile.routing,
+        }) }}
+        <template v-if="effectiveSettings.execution_profile.council_enabled"> · {{ t('admin.strategy.effectiveCouncilOn') }}</template>
       </p>
 
       <h4 class="eff-subhead">{{ t('admin.strategy.effectiveEnforcedTitle') }}</h4>

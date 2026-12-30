@@ -46,6 +46,11 @@ const riskState = computed(() => props.state?.risk || {});
 const schema = computed(() => riskState.value?.schema || { groups: [], params: [], high_risk_phrase: 'HIGH RISK' });
 const suites = computed<any[]>(() => riskState.value?.suites || []);
 const activeSuiteId = computed(() => String(riskState.value?.active_suite_id || 'custom'));
+const activeSuiteLabel = computed(() => {
+  const hit = suites.value.find((s: any) => s.id === activeSuiteId.value);
+  if (hit) return isEn.value ? (hit.label_en || hit.name || hit.id) : (hit.label || hit.name || hit.id);
+  return activeSuiteId.value === 'custom' ? t('admin.strategy.riskSuiteCustom') : activeSuiteId.value;
+});
 const currentOrderMode = computed(() => String(riskState.value?.order_mode || 'limit'));
 
 const orderModeOptions = computed(() => [
@@ -345,7 +350,7 @@ async function saveRisk() {
           <h2 class="card-title">{{ t('admin.strategy.riskPresetsTitle') }}</h2>
           <p class="card-sub">{{ t('admin.strategy.riskPresetsDesc') }}</p>
         </div>
-        <span class="badge mono">{{ activeSuiteId }}</span>
+        <span class="badge" :title="activeSuiteId">{{ activeSuiteLabel }}</span>
       </header>
       <div class="wb-panel-body">
         <div class="st-suite-grid">
@@ -356,10 +361,9 @@ async function saveRisk() {
             :class="{ 'is-active': activeSuiteId === s.id }"
           >
             <div class="st-suite-top">
-              <strong>{{ isEn ? (s.label_en || s.name || s.id) : (s.label || s.name || s.id) }}</strong>
-              <span class="st-suite-badges">
-                <span v-if="suiteIsHighRisk(s)" class="badge badge-down mono">{{ t('admin.strategy.riskSuiteHighRiskBadge') }}</span>
-                <span class="badge mono">{{ s.id }}</span>
+              <strong :title="s.id">{{ isEn ? (s.label_en || s.name || s.id) : (s.label || s.name || s.id) }}</strong>
+              <span v-if="suiteIsHighRisk(s)" class="st-suite-badges">
+                <span class="badge badge-down">{{ t('admin.strategy.riskSuiteHighRiskBadge') }}</span>
               </span>
             </div>
             <p class="st-muted">{{ isEn ? (s.desc_en || s.description || '') : (s.desc || s.description || '') }}</p>
@@ -516,11 +520,10 @@ async function saveRisk() {
       <div class="wb-panel-body">
         <div v-for="param in groupedParams(grp.id)" :key="param.key" class="wb-setting-row">
           <div class="wb-setting-meta">
-            <label :for="`rk-${param.key}`" class="wb-setting-title">
+            <label :for="`rk-${param.key}`" class="wb-setting-title" :title="param.key">
               {{ isEn ? (param.label_en || param.label) : param.label }}
             </label>
             <span class="wb-setting-desc">{{ param.desc }}</span>
-            <code class="mono st-env-key">{{ param.key }}</code>
           </div>
           <div class="st-input-wrap">
             <BaseSwitch
@@ -584,11 +587,10 @@ async function saveRisk() {
           <div class="wb-panel-body">
             <div v-for="param in groupedParams(grp.id)" :key="param.key" class="wb-setting-row">
               <div class="wb-setting-meta">
-                <label :for="`rk-${param.key}`" class="wb-setting-title">
+                <label :for="`rk-${param.key}`" class="wb-setting-title" :title="param.key">
                   {{ isEn ? (param.label_en || param.label) : param.label }}
                 </label>
                 <span class="wb-setting-desc">{{ param.desc }}</span>
-                <code class="mono st-env-key">{{ param.key }}</code>
               </div>
               <div class="st-input-wrap">
                 <BaseSwitch
@@ -653,11 +655,10 @@ async function saveRisk() {
         <div class="wb-panel-body">
           <div v-for="param in advisoryParams" :key="param.key" class="wb-setting-row">
             <div class="wb-setting-meta">
-              <label :for="`rk-${param.key}`" class="wb-setting-title">
+              <label :for="`rk-${param.key}`" class="wb-setting-title" :title="param.key">
                 {{ isEn ? (param.label_en || param.label) : param.label }}
               </label>
               <span class="wb-setting-desc">{{ param.desc }}</span>
-              <code class="mono st-env-key">{{ param.key }}</code>
             </div>
             <div class="st-input-wrap">
               <BaseSwitch
@@ -802,10 +803,6 @@ async function saveRisk() {
 }
 .st-head-icon {
   color: var(--ds-color-text-description);
-}
-.st-env-key {
-  font-size: var(--text-xs);
-  color: var(--ds-color-text-placeholder);
 }
 .st-input-wrap {
   display: flex;
