@@ -10,6 +10,7 @@ from astra_backend.editions import get_edition
 from astra_backend.sandbox.data_warehouse import DEFAULT_DB_PATH, MarketReplayWarehouse
 from astra_backend.shadow_runner import start_shadow_session, step_shadow_for_account
 from astra_backend.strategy_hub import (
+    ImportOptions,
     client_capabilities_payload,
     import_package,
     inspect_package,
@@ -30,21 +31,20 @@ def test_upgrade_review_and_restore_simulated_strategy(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(wb, "resolve_strategy_model", lambda _: {"model": "mock-ai"})
 
-    # Starter suites are Pure-AI and can be inspected, imported inactive, replayed, and shadowed.
-    starters = client_capabilities_payload()["starter_packages"]
-    assert len(starters) == 3
-    core_pkg = next(pkg for pkg in starters if pkg["package_id"].endswith("/ai-portfolio-core"))
-    swing_pkg = next(pkg for pkg in starters if pkg["package_id"].endswith("/ai-portfolio-swing-4h"))
-    assert inspect_package(core_pkg)["ok"]
-    assert inspect_package(swing_pkg)["ok"]
+    # Compare the same AI instructions under local and suggested risk limits.
+    starter, = client_capabilities_payload()["starter_packages"]
+    suggested = ImportOptions(apply_advisory_risk=True)
+    assert inspect_package(starter)["ok"]
+    assert inspect_package(starter, suggested)["ok"]
 
-    imp_base = import_package(core_pkg)
-    imp_cand = import_package(swing_pkg)
+    imp_base = import_package(starter)
+    imp_cand = import_package(starter, suggested)
     assert not imp_base["activated"]
     assert not imp_cand["activated"]
     baseline = imp_base["imported_id"]
     candidate = imp_cand["imported_id"]
 
+    assert candidate != baseline
     wb.activate(account, baseline, expected=None)
     before = wb._path().read_bytes()
     assert "review" not in wb.list_versions(account)["activation_history"][0]
@@ -116,6 +116,7 @@ def test_upgrade_review_and_restore_simulated_strategy(tmp_path, monkeypatch):
     )
     review = strategy_review(account, candidate, job_id)
     assert review["shadow"]["cycles_evaluated"] == 1
+    assert review["handoff_preview"]["position_handoff"] == "isolate_legacy"
     assert review["handoff_preview"]["auto_close_disabled"] is True
     assert review["handoff_preview"]["rollback_target"] == baseline
 

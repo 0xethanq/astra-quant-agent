@@ -23,7 +23,7 @@ def test_task04_full_clone_preserves_suite_entry_policy_and_playbooks_without_dr
     monkeypatch.setattr(instrument_pool, "load_instruments", lambda: [{"instId": symbol}])
 
     # Import Pure-AI starter suite
-    pkg = next(p for p in _starter_packages() if p["package_id"].endswith("/ai-portfolio-swing-4h"))
+    pkg, = _starter_packages()
     imp = import_package(pkg)
     parent_id = imp["imported_id"]
     parent = get_version(parent_id)
@@ -31,13 +31,13 @@ def test_task04_full_clone_preserves_suite_entry_policy_and_playbooks_without_dr
     # Clone with ONLY name + hypothesis changed
     cloned_pub = clone_strategy_version(CloneCandidateRequest(
         parent_version_id=parent_id,
-        name="Swing Clone Test",
+        name="Reclaim Clone Test",
         hypothesis="Only change name/hypothesis; preserve cadence and handoff intact",
     ))
     cloned = get_version(cloned_pub["id"])
     assert cloned["id"] != parent_id
     assert cloned["parent_version_id"] == parent_id
-    assert cloned["name"] == "Swing Clone Test"
+    assert cloned["name"] == "Reclaim Clone Test"
     assert cloned["cadence_minutes"] == parent["cadence_minutes"]
     assert cloned["position_handoff"] == (parent.get("position_handoff") or "isolate_legacy")
     assert cloned["prompt_override"] == parent["prompt_override"]
@@ -89,7 +89,7 @@ def test_task05_review_returns_explainable_verdict_and_checklist(tmp_path, monke
     monkeypatch.setattr(wb, "account_key", lambda: account)
     monkeypatch.setattr(instrument_pool, "load_instruments", lambda: [{"instId": symbol}])
 
-    pkg = next(p for p in _starter_packages() if p["package_id"].endswith("/ai-portfolio-core"))
+    pkg, = _starter_packages()
     vid = import_package(pkg)["imported_id"]
 
     # No replay & no shadow -> needs_evidence

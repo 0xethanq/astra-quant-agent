@@ -6,15 +6,15 @@
 
 ## 1. 选择一套基线
 
-在自托管实例打开 **策略配置 → 套件中心**（`/admin/strategy/suites`）。三个内置套件都需要模型。周期指常规定时决策间隔，持仓时间和参考的 K 线周期可以不同。
+在自托管实例打开 **策略配置 → 套件中心**（`/admin/strategy/suites`）。唯一的内置套件需要模型，委员会可选。周期指常规定时决策间隔，持仓时间和参考的 K 线周期可以不同。
 
 | 内置套件 | 包 ID | 建议风险档位 | 提示词关注点 |
 | --- | --- | --- | --- |
-| AI 自主组合核心 · 30 分钟 | `astra-official/ai-portfolio-core` | 均衡 | 综合多周期结构、量价和资金费率，条件不足时观望 |
-| AI 趋势波段 · 1 小时 | `astra-official/ai-portfolio-swing-4h` | 保守 | 观察 4 小时趋势和 1 小时回踩或突破，说明趋势失效条件 |
-| AI 高弹性动量 · 15 分钟 | `astra-official/ai-portfolio-momentum` | 激进 | 观察放量突破和动能衰减，评估减仓或退出 |
+| AI 波动率压缩突破 · 1 小时 | `astra-official/ai-volatility-squeeze` | 保守 | 1H 波动率压缩后沿 4H 均线方向放量突破 24H 区间 |
 
-波段包 ID 中的 `4h` 指参考趋势。动量套件不要求启用委员会。使用多席位时，另行核对席位、模型路由、超时和费用预算。
+模型先以 4H EMA21 与 EMA55 确定方向（不因压缩期 4H ADX 偏低而否决信号），再确认前期波动率处于收缩状态（`bb_squeeze` / `LOW_SQUEEZE` 或布林带宽低位分位）、最新已收盘 1H K 线放量（≥1.3× 均量）突破近 24 小时区间。入场后初始止损放在 `2.0 × ATR_1h`，浮盈达 `+0.5R` 后按 `2.5 × ATR_1h` 单向收紧追踪止损，24 小时未推进至 `+0.5R` 时时间止损。
+
+这些条件由模型判断。建议风控将单笔风险预算设为 0.5%，杠杆上限为 3 倍，最多同时持有两个仓位、同向一个，不加仓，止损冷却 120 分钟。实际限制请在导入后核对。
 
 ## 2. 预检并导入
 
@@ -27,7 +27,7 @@
 
 ## 3. 做一次可复核的对照
 
-假设 [Agent 排查](AGENT_GUIDE.md)发现，多个相邻周期重复提出相近的计划。保留 30 分钟的自主组合核心作为基线 A。在 **研究与回放**（`/admin/strategy/research`）复制候选 B，只将决策间隔改为 60 分钟。保持提示词、模型、标的、历史窗口和费用假设一致。直接换成趋势波段套件会同时改变策略指令，难以判断变化来自哪里。
+假设 [Agent 排查](AGENT_GUIDE.md)发现，部分放量突破信号在 1 小时周期内触发偏晚。保留 60 分钟的波动率压缩突破作为基线 A。在 **研究与回放**（`/admin/strategy/research`）复制候选 B，只将决策间隔改为 30 分钟。保持提示词、模型、标的、历史窗口和费用假设一致。对比两种间隔下有效突破成交、回撤与模型费用。
 
 | 操作 | 重点核对 |
 | --- | --- |
@@ -40,7 +40,7 @@
 
 ## 4. 发布前确认谁管理旧仓
 
-在 **发布与历史**（`/admin/strategy/publish`）核对候选、当前基线、回放及影子证据和交接预览。预览只读。三个内置套件均默认隔离旧仓。
+在 **发布与历史**（`/admin/strategy/publish`）核对候选、当前基线、回放及影子证据和交接预览。预览只读。内置套件默认隔离旧仓。
 
 - **隔离**（`isolate_legacy`）让新策略管理新开的仓位。核对旧仓现有保护单。
 - **接管**（`adopt_existing`）允许新策略从下一周期评估已有仓位的减仓、移损和退出。切换版本本身不会立即平仓。
@@ -55,16 +55,16 @@ A **suite** is an importable configuration package. A **version** can be evaluat
 
 | Suite | Package ID | Cadence | Focus |
 | --- | --- | --- | --- |
-| AI Portfolio Core | `astra-official/ai-portfolio-core` | 30 min | Multi-timeframe structure, volume and funding |
-| AI Trend Swing | `astra-official/ai-portfolio-swing-4h` | 60 min | Four-hour trend with hourly decisions |
-| AI Momentum | `astra-official/ai-portfolio-momentum` | 15 min | Breakouts and fading momentum |
+| AI Volatility Squeeze | `astra-official/ai-volatility-squeeze` | 60 min | Volatility compression followed by a high-volume 1-hour breakout beyond the 24-hour range along the 4-hour EMA trend |
 
-All three require a model. The council is optional. Cadence describes scheduled decisions, independent of how long a position stays open.
+The model determines direction from 4-hour EMA21 vs EMA55 without rejecting low-ADX compression regimes. It waits for a volatility squeeze (`bb_squeeze` / low bandwidth percentile), a clean closed 1-hour breakout beyond the 24-hour range and volume expansion (`>= 1.3×` average). It places an initial stop at `2.0 × ATR_1h`, trails by `2.5 × ATR_1h` once in `+0.5R` profit and exits after 24 hours if progress stays below `+0.5R`.
+
+These are model instructions. The optional risk settings suggest a 0.5% risk budget per trade, leverage up to 3×, at most two open positions with one per direction, a 120-minute stop cooldown and no scaling in. A model is required. The council is optional.
 
 1. **Overview** — Verify the environment, account and entry switch. Start in demo with new entries paused.
 2. **Suite Hub** — Inspect the package. The import dialog includes prompts by default and leaves suggested risk values unchecked. Skipping prompts also skips the strategy instruction. Importing does not activate a version. An identical import may reuse an existing version.
 3. **Advanced Settings** — Compare local limits, account overrides, suite suggestions and effective values. A suite can suggest a leverage cap. The execution layer enforces the effective cap. Fields marked `advisory` are preferences or compatibility settings.
-4. **Research & Replay** — Clone the 30-minute baseline and change only its interval to 60 minutes. Fix the model, instruments, dates, cadence and costs. Run the zero-token preflight before paid model calls. Compare waits, failures, fills, drawdown and costs. Use blind and repeated trials to assess sensitivity.
+4. **Research & Replay** — Clone the 60-minute baseline and change only its interval to 30 minutes. Fix the model, instruments, dates, cadence and costs. Run the zero-token preflight before paid model calls. Compare waits, failures, fills, drawdown and costs. Use blind and repeated trials to assess sensitivity.
 5. **Publish & History** — Run the candidate in shadow to observe new data without sending orders. The active strategy follows its own entry switch. Review evidence and position handoff. The default `isolate_legacy` keeps existing positions separate. With `adopt_existing`, the new strategy can evaluate reductions, stop adjustments and exits on the next cycle. Verify the loaded version after activation or rollback. Switching versions cannot reverse trades.
 
 [Ask the Agent about a missing fill](AGENT_GUIDE.md#english-guide) · [Starter definitions](../astra_backend/strategy_hub/starters.py)
