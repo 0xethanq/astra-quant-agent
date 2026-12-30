@@ -5,10 +5,13 @@ import json
 import logging
 import os
 import tempfile
+import time
 import warnings
 from typing import Any, Callable, Dict, Optional
 
+from astra_backend.execution.risk_tiers import cycle_policy
 from astra_backend.logging_setup import get_stdout_logger
+from astra_backend.risk_incidents import record_cycle as record_risk_cycle
 
 _logger = logging.getLogger(__name__)
 _out_log = get_stdout_logger(__name__)
@@ -191,6 +194,12 @@ def emit_cycle_disclosure(
     entries_blocked: Any,
     session: Any,
     shape_violations: Optional[list[Any]] = None,
+    health_block: str = "",
+    risk_reason: str = "",
+    env: Any = None,
+    assessed: bool = True,
+    decisions: Any = None,
+    factors: Any = (),
     disclosure_file: str,
     payload_fn: Callable[..., Dict[str, Any]],
     summary_fn: Callable[[Dict[str, Any]], str],
@@ -206,8 +215,19 @@ def emit_cycle_disclosure(
     if shape_violations is not None:
         kwargs["shape_violations"] = shape_violations
     disc = payload_fn(**kwargs)
+    if health_block:
+        disc["health_block"] = health_block
+    policy = cycle_policy(health_block or risk_reason, bool(entries_blocked), bool(disc.get("session_restricted")))
+    disc.update(policy)
+    if policy["entry_budget_pct"] < 100:
+        disc.update(entries_blocked=not policy["entry_budget_pct"], clean=False)
     _out_log.info("%s", summary_fn(disc))
     write_snapshot_fn(path=disclosure_file, payload=disc, _atomic_write_json=write_json)
+    if env is not None:
+        from scripts.trader.entry_execution import ENTRY_OUTCOMES
+
+        record_risk_cycle(env, disc, at_ms=time.time_ns() // 1_000_000, decisions=decisions, assessed=assessed,
+                          outcomes=ENTRY_OUTCOMES if decisions else None, factors=factors)
 
 
 def prune_trackers_state(trackers: Dict[str, Any], real_pos_dict: Dict[str, Any]) -> int:

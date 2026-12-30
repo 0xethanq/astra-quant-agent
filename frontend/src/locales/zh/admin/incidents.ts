@@ -1,0 +1,26 @@
+export const zhAdminIncidents = {
+  title: '风控事件中心', review: '事故复盘', list: '事件记录', timeline: '周期时间线 · 最新在前',
+  status: '状态', peak: '最高等级', all: '全部状态', allLevels: '全部等级', open: '未恢复', recovered: '已恢复',
+  stale: '待核实', last: '最近记录', start: '首次触发', end: '恢复时间', seen: '最后观察',
+  duration: '观察时长', cycles: '记录周期', blocked: '拦截意图', budget: '新增额度', initial: '触发原因',
+  empty: '没有符合条件的事件。', pending: '当前账户尚无周期记录。交易程序完成首个周期后开始记录。',
+  failed: '暂时无法读取风控记录，请检查账户配置与追踪库后重试。',
+  gap: '记录间隔超过 45 分钟。观察时长包含空档，无法确认期间的风控状态。',
+  old: '最近周期记录已过期或时间异常，当前状态待核实。',
+  note: '按账户、交易所和环境记录。连续异常归入同一事件，正常周期确认恢复。暂停或休市不代表已恢复。拦截数只统计被风控阻止的开仓和加仓意图。',
+  prev: '上一页', next: '下一页', newer: '较新周期', older: '更早周期', reset: '返回最新记录',
+  levels: { normal: '正常', mild: '轻度', moderate: '中度', severe: '严重', emergency: '紧急' },
+  transitions: {
+    opened: '首次触发', escalated: '风险升级', eased: '风险缓解', changed: '原因变化',
+    continued: '持续受限', suspended: '暂缓判定', recovered: '确认恢复',
+  },
+  reasons: {
+    not_assessed: '本轮未完成全部入场检查',
+    cycle_clean: '周期检查正常', market_slow: '行情取数 P95 超过 3 秒', health_market: '行情无效、过期或不连续',
+    health_quote: '执行盘口无效或过期', health_account: '账户核验未通过', health_protection: '止损覆盖未确认',
+    reconciliation: '挂单或执行状态未确认', reconcile_failed: '对账未通过', pool_untrusted: '标的池校验未通过',
+    paused: '人工暂停', session_restricted: '交易时段限制', breaker: '触发熔断', breaker_error: '熔断状态不可核验',
+    health_budget: '降额后无法满足下单条件',
+  },
+  actions: { BUY_LONG: '做多', SELL_SHORT: '做空', entry: '开仓', increase: '加仓' },
+}

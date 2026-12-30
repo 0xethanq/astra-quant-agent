@@ -4,6 +4,7 @@ from __future__ import annotations
 import inspect
 import os
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -14,6 +15,7 @@ if str(ROOT) not in sys.path:
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
+from astra_backend.execution.entry_health import EntryHealthGate
 from scripts.trader import brackets, entry_execution, order_submit
 
 
@@ -65,6 +67,7 @@ def _run_entry_scan(*, all_factors, brain_cache, trackers=None, evaluate_fn=None
         "trade_open_kwargs": lambda *a, **k: {},
         "venue_executed_facts": lambda *a, **k: (50.0, 4500.0),
         "pending_order_sides": None,
+        "entry_health": EntryHealthGate("test"),
     }
     assert set(kw) == set(sig.parameters)
     entry_execution.execute_entry_scan(**kw)
@@ -89,6 +92,8 @@ def _sample_factor(**extra):
         "bid_px": 89999.0,
         "ask_px": 90001.0,
         "position": None,
+        "market_data_valid": True,
+        "market_expiry_ms": int(time.time() * 1000) + 60_000,
     }
     base.update(extra)
     return base
@@ -172,6 +177,7 @@ class CooldownAndRoutingGatesTests(unittest.TestCase):
             macd_accel=90.0,  # 归一化 = 90 / 90000 * 100 = +0.10%
             oi_price_quadrant="LONG_LIQUIDATION",
             position={
+                "instId": "BTC-USDT-SWAP",
                 "pos": "1.0",
                 "side": "long",
                 "avgPx": "88000.0",

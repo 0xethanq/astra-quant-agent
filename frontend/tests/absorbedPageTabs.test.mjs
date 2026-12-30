@@ -43,8 +43,8 @@ const read = (rel) => readFileSync(path.join(SRC, rel), 'utf8');
 
 /** 宿主页 → 期望的页签数（含宿主自身那一个）。 */
 const HOSTS = {
-  'views/admin/DecisionsPage.vue': 4,
-  'views/admin/BackupPage.vue': 4,
+  'views/admin/DecisionsPage.vue': 5,
+  'views/admin/BackupPage.vue': 6,
 };
 
 /** 被吸收页 → 它必须被哪个宿主页渲染。 */

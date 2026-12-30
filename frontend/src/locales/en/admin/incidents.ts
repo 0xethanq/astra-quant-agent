@@ -1,0 +1,26 @@
+export const enAdminIncidents = {
+  title: 'Risk incidents', review: 'Incident review', list: 'Incident log', timeline: 'Cycle timeline · Newest first',
+  status: 'Status', peak: 'Peak level', all: 'All statuses', allLevels: 'All levels', open: 'Open', recovered: 'Recovered',
+  stale: 'Unconfirmed', last: 'Last observation', start: 'First detected', end: 'Recovered at', seen: 'Last seen',
+  duration: 'Observed span', cycles: 'Cycles', blocked: 'Blocked intents', budget: 'Entry budget', initial: 'Initial trigger',
+  empty: 'No matching incidents.', pending: 'No cycles recorded for this account yet. History starts with the first completed cycle.',
+  failed: 'Cannot read incident history. Check the account and trace database, then retry.',
+  gap: 'Observations are over 45 minutes apart. The span includes gaps when the risk status was unknown.',
+  old: 'The last observation is stale or has an invalid timestamp. Current status is unknown.',
+  note: 'History is scoped to the account, exchange and environment. Consecutive failures form one incident. A normal cycle confirms recovery. Pauses and closed sessions do not. Counts include only blocked entries and increases.',
+  prev: 'Previous', next: 'Next', newer: 'Newer cycles', older: 'Older cycles', reset: 'Back to latest',
+  levels: { normal: 'Normal', mild: 'Mild', moderate: 'Moderate', severe: 'Severe', emergency: 'Emergency' },
+  transitions: {
+    opened: 'Detected', escalated: 'Escalated', eased: 'Eased', changed: 'Trigger changed',
+    continued: 'Continuing', suspended: 'Assessment deferred', recovered: 'Recovery confirmed',
+  },
+  reasons: {
+    not_assessed: 'Entry checks incomplete this cycle',
+    cycle_clean: 'Normal cycle checks', market_slow: 'Market data P95 over 3 seconds', health_market: 'Invalid, stale or discontinuous candles',
+    health_quote: 'Invalid or stale execution quote', health_account: 'Account verification failed', health_protection: 'Stop coverage unverified',
+    reconciliation: 'Pending orders or execution state unverified', reconcile_failed: 'Reconciliation failed', pool_untrusted: 'Instrument pool unverified',
+    paused: 'Manual pause', session_restricted: 'Session restriction', breaker: 'Circuit breaker tripped', breaker_error: 'Breaker status unavailable',
+    health_budget: 'Reduced budget cannot satisfy order requirements',
+  },
+  actions: { BUY_LONG: 'Long', SELL_SHORT: 'Short', entry: 'Entry', increase: 'Increase' },
+}

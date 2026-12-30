@@ -478,6 +478,47 @@ def build_proactive_insights() -> Dict[str, Any]:
             "suggested_prompt": "请检查系统运行健康与最新 trader/gateway 日志",
         })
 
+    # Proactive operational signals from Risk Incidents, Health Center execution drag, and recurring Patrol issues.
+    try:
+        from astra_backend.risk_incidents import review as review_risk_incidents
+
+        open_rev = review_risk_incidents(status="open", limit=5)
+        open_items = open_rev.get("items") or []
+        if open_items:
+            top = open_items[0]
+            peak = str(top.get("peak") or "moderate")
+            insights.append({
+                "id": "open_risk_incident",
+                "severity": "critical" if peak in {"severe", "emergency"} else "warning",
+                "category": "risk",
+                "title": f"存在 {len(open_items)} 起未恢复风控事件（最高 {peak}）",
+                "detail": f"当前主因 {top.get('last_reason') or top.get('initial_reason')}，已持续 {top.get('cycles', 0)} 个周期、拦截 {top.get('blocked_count', 0)} 次开仓/加仓意图。",
+                "metric": f"{len(open_items)} open",
+                "suggested_prompt": "请调用 inspect_risk_incidents 和 inspect_system_health 复盘当前未恢复风控事件的触发原因、拦截明细和恢复核验条件。",
+            })
+    except Exception as exc:
+        logging.getLogger(__name__).debug("Proactive insights skipped risk_incidents: %s", type(exc).__name__)
+
+    try:
+        from scripts.copilot_patrol import load_latest_patrol
+
+        latest_patrol = load_latest_patrol()
+        tracker = (latest_patrol or {}).get("issue_tracker") if isinstance(latest_patrol, dict) else None
+        if isinstance(tracker, dict) and int(tracker.get("recurring_count") or 0) > 0:
+            rec_count = int(tracker["recurring_count"])
+            max_streak = int(tracker.get("consecutive_max") or 2)
+            insights.append({
+                "id": "patrol_recurring_issues",
+                "severity": "warning",
+                "category": "health",
+                "title": f"巡检发现 {rec_count} 项连续复发问题",
+                "detail": f"最长已连续出现 {max_streak} 轮巡检，建议优先排查根因而非单次临时处置。",
+                "metric": f"{rec_count} × {max_streak}",
+                "suggested_prompt": "请调用 inspect_patrol_and_alerts 查看连续复发的巡检问题、原始证据与影响范围，并给出可验证的根因治理建议。",
+            })
+    except Exception as exc:
+        logging.getLogger(__name__).debug("Proactive insights skipped patrol recurrence: %s", type(exc).__name__)
+
     crit_n = sum(1 for i in insights if i["severity"] == "critical")
     warn_n = sum(1 for i in insights if i["severity"] == "warning")
     health_score = max(0, min(100, 100 - min(60, crit_n * 25) - min(35, warn_n * 10)))

@@ -13,6 +13,7 @@ from typing import Any, Mapping, Optional
 from astra_backend.attribution.live_forward import get_live_forward_ai_attribution
 from astra_backend.shadow_runner import get_shadow_report
 from astra_backend.strategy_workbench import list_versions
+from astra_backend.trace.schema import UNCERTAIN_ORDER_STATES
 
 PURE_AI_DIAGNOSTIC_STAGES: tuple[str, ...] = (
     "data_unavailable",
@@ -50,7 +51,9 @@ def classify_pure_ai_stage(item: Mapping[str, Any], linked_orders: list[Mapping[
 
     if any(str(o.get("state") or "").lower() in {"filled", "partially_filled"} for o in linked_orders):
         return "filled"
-    if any(str(o.get("state") or "").lower() in {"submit_ambiguous", "live", "submitted", "canceled", "expired"} for o in linked_orders):
+    if any(str(o.get("state") or "").lower() in (
+        *UNCERTAIN_ORDER_STATES, "accepted", "live", "submitted", "canceled", "expired",
+    ) for o in linked_orders):
         return "order_unfilled_or_ambiguous"
     if any(str(o.get("state") or "").lower() in {"rejected", "failed"} for o in linked_orders):
         return "execution_quote_rejected"
@@ -114,7 +117,10 @@ def build_runtime_diagnostics(
     else:
         loaded_status = "version_mismatch"
 
-    ambiguous_orders = trace_store.list_ambiguous_or_live_intents(account_key=account) if account else []
+    # Reconciliation also scans ordinary working orders. Only uncertain outcomes warrant recovery advice.
+    ambiguous_orders = trace_store.list_ambiguous_or_live_intents(
+        account_key=account, states=UNCERTAIN_ORDER_STATES,
+    ) if account else []
     chain_rows: list[dict[str, Any]] = []
     stage_counts: dict[str, int] = {stage: 0 for stage in PURE_AI_DIAGNOSTIC_STAGES}
 
@@ -217,6 +223,27 @@ def build_runtime_diagnostics(
     if stage_counts.get("data_unavailable", 0) > 0:
         anomalies.append("recent_data_unavailable")
 
+    from astra_backend.evolution_eval import build_post_publish_observation
+
+    baseline_version = (
+        str(latest_activation.get("from_version") or "").strip() or None
+        if isinstance(latest_activation, Mapping)
+        else listing.get("previous_version")
+    )
+    post_publish_observation = build_post_publish_observation(
+        account,
+        trace_store=trace_store,
+        activation_ms=activation_ms,
+        active_version=expected_version,
+        baseline_version=baseline_version,
+        loaded_status=loaded_status,
+        anomalies=anomalies,
+        stage_counts=stage_counts,
+    )
+    for code in post_publish_observation.get("rollback_reasons") or ():
+        if code not in anomalies:
+            anomalies.append(code)
+
     recovery_guidance = (
         "检测到运行异常：建议先暂停新开仓并核对在途持仓的保护止损单（系统绝不自动平仓；回滚仅切换版本指针，不会撤销已成交订单或自动复原仓位）。"
         if anomalies
@@ -250,6 +277,7 @@ def build_runtime_diagnostics(
         "recovery_guidance": recovery_guidance,
         "auto_close_disabled": True,
         "shadow": shadow_summary,
+        "post_publish_observation": post_publish_observation,
         "live_forward_ai_attribution": get_live_forward_ai_attribution(account, strategy_version_id=expected_version),
         "chains": chain_rows,
     }

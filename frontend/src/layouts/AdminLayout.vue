@@ -329,6 +329,9 @@ watch(() => auth.isAuthenticated, (ok) => {
       <BaseDialog :open="settingsOpen" :title="t('nav.actions.settings')" size="sm" @close="settingsOpen = false">
         <div class="grid gap-3">
           <BeijingClock />
+          <button type="button" class="btn btn-ghost" @click="settingsOpen = false; router.push('/admin/system/health')">
+            <Activity :size="16" /> {{ t('admin.health.title') }}
+          </button>
           <button type="button" class="btn btn-ghost" @click="toggleLocale">
             <Languages :size="16" /> {{ t('admin.shell.switchLanguage') }}
           </button>

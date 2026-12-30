@@ -255,6 +255,16 @@ class MetricsRouteTest(unittest.TestCase):
         self.assertIn(r.status_code, (401, 403),
                       f"未鉴权就能拉指标 ⇒ 控制面数据裸奔：{r.status_code}")
 
+    def test_health_center_admin_only_and_no_scope_override(self):
+        url = "/api/v1/admin/health-center"
+        self.assertIn(self.client.get(url).status_code, (401, 403))
+        headers = self._headers()
+        self.assertEqual(self.client.get(url + "?account=other", headers=headers).status_code, 422)
+        response = self.client.get(url, headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn("no-store", response.headers["cache-control"])
+        self.assertEqual(len(response.json()["checks"]), 8)
+
     def test_prometheus_text_when_authorized(self):
         r = self.client.get("/api/v1/admin/metrics", headers=self._headers())
         self.assertEqual(r.status_code, 200, r.text)

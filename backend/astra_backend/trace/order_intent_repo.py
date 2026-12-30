@@ -89,9 +89,14 @@ def upsert_order_intent(
     fee_usdt: float = 0.0,
     protection_algo_ids: Any = None,
     created_ms: Optional[int] = None,
+    filled_ms: Optional[int] = None,
     trial_unit_usdt: Optional[str] = None,
 ) -> str:
     now_ms = int(time.time() * 1000)
+    created_val = int(created_ms or now_ms)
+    filled_val = int(filled_ms) if (filled_ms is not None and int(filled_ms) >= created_val) else None
+    if filled_val is None and str(state) == "filled" and float(filled_sz or 0.0) > 0 and now_ms >= created_val:
+        filled_val = now_ms
     algo_json = protection_algo_ids if isinstance(protection_algo_ids, str) else json_dumps(protection_algo_ids)
     with store._lock:
         with store._open() as conn:
@@ -110,8 +115,8 @@ def upsert_order_intent(
                         client_order_id, intent_id, cycle_id, account_key, venue, environment,
                         strategy_version_id, inst_id, side, pos_side, order_type, intent_kind, venue_order_id,
                         planned_px, fill_px, slippage_bps, requested_sz, filled_sz, fee_usdt,
-                        state, protection_state, protection_algo_ids_json, created_ms, updated_ms, trial_unit_usdt
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        state, protection_state, protection_algo_ids_json, created_ms, updated_ms, filled_ms, trial_unit_usdt
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(client_order_id) DO UPDATE SET
                         intent_id = COALESCE(NULLIF(excluded.intent_id, ''), order_intents.intent_id),
                         cycle_id = COALESCE(NULLIF(excluded.cycle_id, ''), order_intents.cycle_id),
@@ -138,7 +143,13 @@ def upsert_order_intent(
                             ELSE excluded.protection_state
                         END,
                         protection_algo_ids_json = COALESCE(excluded.protection_algo_ids_json, order_intents.protection_algo_ids_json),
-                        updated_ms = MAX(order_intents.updated_ms, excluded.updated_ms)""",
+                        updated_ms = MAX(order_intents.updated_ms, excluded.updated_ms),
+                        filled_ms = CASE
+                            WHEN excluded.filled_ms IS NOT NULL
+                                 AND (order_intents.filled_ms IS NULL OR excluded.state = 'filled')
+                            THEN excluded.filled_ms
+                            ELSE order_intents.filled_ms
+                        END""",
                     (
                         str(client_order_id), str(intent_id), str(cycle_id),
                         str(account_key), str(venue), str(environment), strategy_version_id,
@@ -146,7 +157,7 @@ def upsert_order_intent(
                         planned_px, fill_px, slippage_bps, requested_sz,
                         float(filled_sz or 0.0), float(fee_usdt or 0.0),
                         str(state), str(protection_state), algo_json,
-                        int(created_ms or now_ms), now_ms, trial_unit_usdt,
+                        created_val, now_ms, filled_val, trial_unit_usdt,
                     ),
                 )
     return str(client_order_id)
@@ -179,6 +190,7 @@ def apply_order_execution(
     fee_usdt: Optional[float] = None,
     protection_state: Optional[str] = None,
     checked_ms: Optional[int] = None,
+    filled_ms: Optional[int] = None,
 ) -> bool:
     """Merge an exchange snapshot without undoing a terminal state or prior fills."""
     select_sql = f"SELECT {INTENT_COLS} FROM order_intents WHERE client_order_id=?"
@@ -210,6 +222,16 @@ def apply_order_execution(
                         updates.update(fill_px=None, slippage_bps=None)
                     if fee_usdt is not None:
                         updates["fee_usdt"] = fee_usdt
+                created_at_ms = int(row["created_ms"] or 0)
+                if filled_ms is not None and int(filled_ms) >= created_at_ms and (
+                    state == "filled" or (filled_sz is not None and filled_sz > 0 and row["filled_ms"] is None)
+                ):
+                    filled_at_ms = int(filled_ms)
+                    updates["filled_ms"] = filled_at_ms
+                elif state == "filled" and row["filled_ms"] is None:
+                    fallback_ms = int(checked_ms or int(time.time() * 1000))
+                    if fallback_ms >= created_at_ms:
+                        updates["filled_ms"] = fallback_ms
                 changes = {key: value for key, value in updates.items() if row[key] != value}
                 heartbeat_due = (
                     checked_ms is not None

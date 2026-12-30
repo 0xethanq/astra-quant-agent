@@ -6,6 +6,7 @@ import math
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from astra_backend.config import env_str
+from astra_backend.execution.entry_health import HEALTH_BLOCKS
 from astra_backend.math_utils import safe_float
 
 _logger = logging.getLogger(__name__)
@@ -429,6 +430,8 @@ def record_submission_impl(
             )
         if ctx.get("entry_plan"):
             entry_outcomes[inst_id].update(ctx["entry_plan"])
+    elif isinstance(order_ref, str) and (order_ref in HEALTH_BLOCKS or order_ref == "health_budget"):
+        entry_outcomes[inst_id] = {"status": "blocked", "reason_code": order_ref}
     elif ctx.get("observed_order_type"):
         entry_outcomes[inst_id] = {"status": "submit_unverified", "reason_code": "no_order_confirmation"}
         if ctx.get("ambiguous_cl_ord_id"):

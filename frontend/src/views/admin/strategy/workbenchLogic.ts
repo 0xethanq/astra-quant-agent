@@ -771,6 +771,7 @@ export interface ForwardAIAttributionSummary {
 
 export interface ReviewVerdict {
   status: 'reject' | 'needs_evidence' | 'ready_for_confirmation';
+  environment_policy?: 'live_strict' | 'demo_permissive';
   blocking_gaps: string[];
   evidence_gaps: string[];
   checklist: { key: string; status: 'pass' | 'warn' | 'missing' | 'fail' }[];
@@ -965,6 +966,52 @@ export function buildVersionLineageTree(versions: StrategyVersion[]): VersionLin
   return out;
 }
 
+export interface PostPublishObservation {
+  status: 'no_active_version' | 'observing' | 'healthy' | 'watch' | 'rollback_advised';
+  active_version: string | null;
+  baseline_version: string | null;
+  rollback_target: string;
+  auto_rollback_disabled: boolean;
+  auto_close_disabled: boolean;
+  observation_hours: number | null;
+  sample_sufficient: boolean;
+  rollback_reasons: string[];
+  watch_reasons: string[];
+  post_publish?: {
+    cycles: number;
+    orders_total: number;
+    orders_filled: number;
+    fill_rate_pct: string | null;
+    avg_slippage_bps: string | null;
+    avg_fill_wait_ms: number | null;
+    closed_trades: number;
+    open_trades: number;
+    win_rate_pct: string | null;
+    net_pnl_usd: string | null;
+    cost_drag_usd: string | null;
+    open_risk_incidents: number;
+    risk_incidents_since_publish: number;
+    severe_risk_incidents: number;
+    blocked_intents_since_publish: number;
+  } | null;
+  baseline_comparison?: {
+    baseline_version: string;
+    available: boolean;
+    closed_trades: number;
+    win_rate_pct: string | null;
+    avg_slippage_bps: string | null;
+    net_pnl_usd: string | null;
+    slippage_delta_bps: string | null;
+  } | null;
+}
+
+export function postPublishBadgeClass(status?: string | null): string {
+  if (status === 'healthy') return 'badge-up';
+  if (status === 'rollback_advised') return 'badge-down';
+  if (status === 'watch' || status === 'observing') return 'badge-warn';
+  return '';
+}
+
 export interface RuntimeDiagnosticsPayload {
   account_scope: string;
   expected_version_id: string | null;
@@ -977,6 +1024,7 @@ export interface RuntimeDiagnosticsPayload {
   anomalies: string[];
   recovery_guidance: string;
   auto_close_disabled: boolean;
+  post_publish_observation?: PostPublishObservation | null;
   live_forward_ai_attribution?: ForwardAIAttributionSummary | null;
   chains: {
     cycle_id: string;
@@ -1000,14 +1048,15 @@ export interface RuntimeDiagnosticsPayload {
 export interface HandoffPreview {
   account_scope: string;
   position_handoff: string;
-  open_positions_count: number;
-  unprotected_positions_count: number;
+  open_positions_count: number | null;
+  unprotected_positions_count: number | null;
+  unknown_protection_count?: number | null;
   open_positions: {
     inst_id: string;
     pos_side: string;
     notional_usdt?: number | string | null;
-    has_cloud_sl: boolean;
-    has_cloud_tp: boolean;
+    has_cloud_sl: boolean | null;
+    has_cloud_tp: boolean | null;
   }[];
   behavior_summary: string;
   is_first_activation: boolean;

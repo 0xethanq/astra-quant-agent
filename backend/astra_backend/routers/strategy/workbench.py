@@ -3,7 +3,9 @@ from __future__ import annotations
 
 
 
+from typing import Annotated, Literal
 from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from astra_backend import risk_config
@@ -485,6 +487,30 @@ def runtime_diagnostics(
         trace_store=get_trace_store(),
         limit=limit,
     )
+
+
+class EvolutionScorecardQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    window: Literal["24h", "7d", "30d", "all"] = "7d"
+    version: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._:-]{1,80}$")
+
+
+@router.get("/evolution-scorecard")
+def evolution_scorecard(
+    query: Annotated[EvolutionScorecardQuery, Query()],
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> JSONResponse:
+    require_admin_header(x_astra_session=x_astra_session)
+    from astra_backend.evolution_eval import build_evolution_scorecard
+
+    result = build_evolution_scorecard(
+        account_key(),
+        window=query.window,
+        version=query.version,
+        trace_store=get_trace_store(),
+    )
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/trace/cycles")

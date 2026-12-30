@@ -475,13 +475,15 @@ class ExecutePortfolioTests(_PortfolioHarness):
     周期披露。原来的跨所保护巡检（watchdog）一步已整体移除。
     """
 
-    def test_preflight_none_aborts_before_anything_else(self):
+    def test_preflight_none_discloses_severe_and_aborts_before_positions(self):
         self._patch("preflight_reconcile_and_housekeeping", lambda **kw: None)
         self._patch("fetch_positions_and_reconcile",
                     self._record("phase1_should_not_run"))
         self._patch("data_shape_preflight_stage", self._record("shape_should_not_run"))
         self.assertIsNone(self._run())
-        self.assertEqual(self.stages, [])
+        self.assertEqual(self.stages, ["write_disclosure"])
+        self.assertEqual(self.calls["write_disclosure"]["payload"]["risk_level"], "severe")
+        self.assertTrue(self.calls["write_disclosure"]["payload"]["entries_blocked"])
 
     def test_phase1_none_aborts_before_universe_fetch(self):
         self._patch("preflight_reconcile_and_housekeeping",
@@ -522,6 +524,8 @@ class ExecutePortfolioTests(_PortfolioHarness):
         self._wire(cb_active=True)
         self._run()
         self.assertNotIn("entry_scan", self.stages)
+        self.assertEqual(self.calls["write_disclosure"]["payload"]["risk_level"], "emergency")
+        self.assertEqual(self.calls["write_disclosure"]["payload"]["entry_budget_pct"], 0)
         # 但止损/持久化等后续 stage 仍要跑
         self.assertIn("persist", self.stages)
 

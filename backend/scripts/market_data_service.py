@@ -28,9 +28,12 @@ BINANCE_PUBLIC_HOST = "https://fapi.binance.com"
 
 # 行情取数可观测性：失败计数与耗时统计（兼容顶层模块名与 scripts 包路径双模导入）
 try:
-    from market_data_health import note_call, note_failure
+    import market_data_health as market_health
 except ImportError:                                    # pragma: no cover - 包导入路径
-    from scripts.market_data_health import note_call, note_failure
+    from scripts import market_data_health as market_health
+
+note_call = market_health.note_call
+note_failure = market_health.note_failure
 
 
 def _call_kind(method: str, path: str, venue: str = "okx") -> str:

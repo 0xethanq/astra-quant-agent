@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from functools import partial
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -304,11 +305,18 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
         normalize_bracket_prices, notify_trade_open, order_margin_gate, pyramiding_gate,
         quantize_size, resolve_entry_prices, save_trackers, size_for_decision,
         submit_protected_limit_order, trade_open_kwargs, venue_executed_facts,
-        pending_order_sides=None):
+        pending_order_sides=None, entry_health=None):
     # 每轮清空：明细只描述**本轮**（调用方写日志时取走，见 scripts/ai_factor_trader.py）
     ENTRY_DIAGNOSTICS.clear()
     ENTRY_OUTCOMES.clear()
     _reset_cycle_budget(pending_inst_ids, pending_order_sides)
+    if entry_health is not None and not entries_blocked:
+        if entry_health.check_candidates(all_factors, brain_cache):
+            for item in all_factors:
+                ENTRY_OUTCOMES[item["instId"]] = {"status": "blocked", "reason_code": entry_health.reason}
+            executed_actions.append(f"[健康风控] {entry_health.reason}，本轮禁止开仓及加仓")
+            return True
+        submit_protected_limit_order = partial(submit_protected_limit_order, entry_health=entry_health)
     _refresh_actionable_bbo(all_factors, brain_cache)
 
     def _rank_key(pair):
@@ -675,5 +683,7 @@ def execute_entry_scan(*, all_factors, brain_cache, cb_active, entries_blocked,
                     else:
                         executed_actions.append(entry_failure_message(
                             is_long=False, name=f["name"], order_ref=order_ref))
-    return bool(entries_blocked)
+    if entry_health and any(row.get("protection_status") == "unverified" for row in ENTRY_OUTCOMES.values()):
+        entry_health.block("health_protection")
+    return bool(entries_blocked or (entry_health and entry_health.reason))
 

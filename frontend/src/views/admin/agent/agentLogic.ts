@@ -25,8 +25,9 @@ export interface AgentProposalPrecheck {
   ai_lab?: { job_id: string; net_ai_value_usdt: string; actual_llm_cost_usd: string } | null;
   handoff_preview?: {
     position_handoff: string;
-    open_positions_count: number;
-    unprotected_positions_count: number;
+    open_positions_count: number | null;
+    unprotected_positions_count: number | null;
+    unknown_protection_count?: number | null;
     behavior_summary: string;
     rollback_target: string;
     rollback_guidance: string;
@@ -48,6 +49,34 @@ export interface AgentProposalValidationEvidence {
   gate_warnings?: string[];
 }
 
+export interface AgentPatrolRecurrence {
+  consecutive_runs: number;
+  recent_runs: number;
+  status: 'new' | 'recurring' | 'reappeared' | string;
+}
+
+export interface AgentPatrolFinding {
+  issue_key?: string;
+  severity: string;
+  category: string;
+  title: string;
+  detail: string;
+  evidence?: string;
+  impact?: string;
+  recommendation?: string;
+  verification?: string;
+  action_path?: string;
+  recurrence?: AgentPatrolRecurrence;
+}
+
+export interface AgentPatrolIssueTracker {
+  active_count: number;
+  recurring_count: number;
+  recurring_keys: string[];
+  resolved_since_last: string[];
+  consecutive_max: number;
+}
+
 export interface AgentPatrolReport {
   enabled?: boolean;
   read_only?: boolean;
@@ -56,8 +85,14 @@ export interface AgentPatrolReport {
   status?: 'healthy' | 'warning' | 'critical' | string;
   health_score?: number;
   findings_count?: number;
-  findings?: { severity: string; category: string; title: string; detail: string }[];
+  findings?: AgentPatrolFinding[];
+  issue_tracker?: AgentPatrolIssueTracker;
   digest_md?: string;
+}
+
+export function safeAdminPath(raw: string | undefined): string {
+  if (typeof raw === 'string' && /^\/admin\/[A-Za-z0-9/_-]+$/.test(raw)) return raw;
+  return '/admin/system/health';
 }
 
 export interface AgentProposalItem {

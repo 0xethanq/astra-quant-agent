@@ -3,6 +3,12 @@
 - `shadow_report.py` — Summarize sandbox accounting and shadow risk.
 - `strategy_tracker_migration.py` — Reconcile active strategy attributes on persisted positions.
 - `strategy_models.py` — Strategy draft contracts and mode validation.
+- `risk_incidents.py` — Scoped risk incident recording and review.
+- `trade_archive.py` — Scoped trade lifecycle archive and execution quality analytics.
+- `evolution_eval.py` — Post-publish observation, rollback advisories, and 6-dimension AI evaluation scorecard.
+- `fault_drills.py` — Isolated offline fault-injection and disaster-recovery drill suite.
+- `health_center.py` — Read-only operational diagnostics and status prioritization.
+- `health_repo.py` — Account order and instance gateway aggregates.
 - `market_guard.py` — Public market endpoint allowlist and per-IP rate limiting.
 - `strategy_clone.py` — Server-side full strategy cloning and effective settings view.
 - `attribution/` — Dual-layer AI value attribution, random veto placebo, and factorial lab.

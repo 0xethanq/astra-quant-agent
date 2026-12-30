@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useInsights } from '../insights/useInsights';
 import { useApi } from '../../../composables/useApi';
+import HandoffCounts from './HandoffCounts.vue';
 import { useI18n } from '../../../composables/useI18n';
 import { useTimezone } from '../../../composables/useTimezone';
 import { fmtDateTime } from '../../../utils/format';
@@ -70,6 +71,9 @@ watch([() => props.state, () => props.candidate, jobId, () => props.labJobId], a
       <span v-if="review?.verdict" class="badge" :class="reviewVerdictBadgeClass(review.verdict.status)">
         {{ t(`admin.strategy.reviewVerdict.${review.verdict.status}`) }}
       </span>
+      <span v-if="review?.verdict?.environment_policy" class="badge mono">
+        {{ t(`admin.strategy.reviewEnvPolicy.${review.verdict.environment_policy}`) }}
+      </span>
       <button v-if="!recorded" :disabled="busy" class="btn btn-ghost btn-sm" type="button" @click="emit('refresh')">{{ t('common.refresh') }}</button>
     </div>
     <label v-if="!recorded && jobs.length">
@@ -106,12 +110,7 @@ watch([() => props.state, () => props.candidate, jobId, () => props.labJobId], a
         <div class="flex flex-wrap items-center gap-2">
           <strong>{{ t('admin.strategy.handoffPreviewTitle') }}</strong>
           <span class="badge" :title="review.handoff_preview.position_handoff">{{ handoffText(review.handoff_preview.position_handoff) }}</span>
-          <span class="badge mono" :class="review.handoff_preview.open_positions_count > 0 ? 'badge-warn' : 'badge-up'">
-            {{ t('admin.strategy.handoffOpenPositions', undefined, { count: review.handoff_preview.open_positions_count }) }}
-          </span>
-          <span v-if="review.handoff_preview.unprotected_positions_count > 0" class="badge badge-down mono">
-            {{ t('admin.strategy.handoffUnprotected', undefined, { count: review.handoff_preview.unprotected_positions_count }) }}
-          </span>
+          <HandoffCounts :preview="review.handoff_preview" />
         </div>
         <p class="m-0 text-xs">{{ review.handoff_preview.behavior_summary }}</p>
         <p class="m-0 text-xs opacity-80">{{ review.handoff_preview.rollback_guidance }}</p>

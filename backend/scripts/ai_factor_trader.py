@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """ASTRA High-Alpha Quantitative Multi-Factor Trading Matrix & Execution Engine."""
 
+from functools import partial
 import logging
 import os
 import sys
@@ -14,6 +15,7 @@ if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
 from astra_backend.logging_setup import get_stdout_logger
+from astra_backend.execution.entry_health import EntryHealthGate
 
 _logger = logging.getLogger(__name__)
 _out_log = get_stdout_logger(__name__)
@@ -138,8 +140,7 @@ import urllib.request
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional, Tuple
-from scripts.market_data_service import fetch_candles, fetch_ticker
-from scripts.market_data_health import write_snapshot as write_market_data_health_snapshot
+from scripts.market_data_service import fetch_candles, fetch_ticker, market_health
 import scripts.okx_rest as okx_rest
 
 from scripts.risk_constants import (
@@ -164,6 +165,7 @@ LOG_FILE = os.path.join(LOGS_DIR, "ai_factor_trader.log")
 POSITION_TRACKER_FILE = os.path.join(DATA_DIR, "position_trackers.json")
 # 信号日记路径由 _signal_journal_file() 在调用期解析 DATA_DIR，避免导入期固定路径
 STOP_COOLDOWN_FILE = os.path.join(DATA_DIR, "stop_cooldown.json")
+write_market_data_health_snapshot = market_health.write_snapshot
 CIRCUIT_BREAKER_FILE = os.path.join(DATA_DIR, "circuit_breaker.json")
 NEWS_SENTIMENT_FILE = os.path.join(DATA_DIR, "news_sentiment.json")
 AI_POSITION_MANAGEMENT_FILE = os.path.join(DATA_DIR, "ai_position_management.json")
@@ -463,10 +465,12 @@ def reconcile_reservation_ledger(real_pos_dict: Dict[str, Any],
     )
 
 
-def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: float, price: float, tp_px: float, sl_px: float, venue_ctx: Optional[Dict[str, Any]] = None) -> Tuple[bool, str]:
+def submit_protected_limit_order(inst_id: str, side: str, pos_side: str, size: float, price: float, tp_px: float, sl_px: float, venue_ctx: Optional[Dict[str, Any]] = None, entry_health=None) -> Tuple[bool, str]:
+    if venue_ctx is not None and entry_health is None:
+        return False, "health_account"
     return _order_submit_protected(
         inst_id, side, pos_side, size, price, tp_px, sl_px, venue_ctx,
-        confirm_signal_reservation=confirm_signal_reservation, record_open_intent=record_open_intent,
+        entry_health=entry_health, confirm_signal_reservation=confirm_signal_reservation, record_open_intent=record_open_intent,
         release_signal_reservation=release_signal_reservation, route_and_reserve_signal=route_and_reserve_signal,
         MAX_LEVERAGE=MAX_LEVERAGE, MIN_LEVERAGE=MIN_LEVERAGE, canonical_base=canonical_base,
         current_environment=current_environment, fetch_ticker=fetch_ticker, okx_rest=okx_rest,
@@ -639,6 +643,11 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
         )
     )
 
+    def disclose(**kwargs):
+        _emit_cycle_disclosure(**kwargs, env=current_environment(), broken_venues=_BROKEN_VENUES, session=_session,
+            disclosure_file=CYCLE_DISCLOSURE_FILE, payload_fn=cycle_disclosure_payload, summary_fn=cycle_disclosure_summary,
+            write_snapshot_fn=write_cycle_disclosure_snapshot, write_json=_atomic_write_json)
+
     with _execution_lock() as _phase0_lock_ok:
         if not _phase0_lock_ok:
             emit_decision_outcome("skipped", "exec_lock_timeout")
@@ -649,16 +658,13 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
             os=os, reconcile_pending_orders=reconcile_pending_orders)
         if _preflight is None:
             emit_decision_outcome("skipped", "preflight_unavailable")
+            disclose(entries_blocked=True, health_block="health_account")
             return None
         entries_blocked, timestamp_full = _preflight
 
         if _session["mode"] == "off":
             emit_decision_outcome("skipped", "session_off")
-            _emit_cycle_disclosure(
-                broken_venues=_BROKEN_VENUES, entries_blocked=entries_blocked, session=_session,
-                disclosure_file=CYCLE_DISCLOSURE_FILE, payload_fn=cycle_disclosure_payload,
-                summary_fn=cycle_disclosure_summary, write_snapshot_fn=write_cycle_disclosure_snapshot,
-                write_json=_atomic_write_json)
+            disclose(entries_blocked=entries_blocked, risk_reason="session_restricted")
             return None
 
         _shape_violations = data_shape_preflight_stage(
@@ -671,6 +677,7 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
             query_positions=query_positions, reconcile_reservation_ledger=reconcile_reservation_ledger, pending_order_sides=pending_order_sides)
         if _phase1 is None:
             emit_decision_outcome("skipped", "positions_unavailable")
+            disclose(entries_blocked=True, health_block="health_account")
             return None
         (active_pos_count, all_positions, entries_blocked, long_count, pending_inst_ids, real_pos_dict, reserved_long_count, reserved_short_count, reserved_slot_count, short_count, usdt_available) = _phase1
 
@@ -698,11 +705,16 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
             reserved_slot_count=reserved_slot_count, reserved_long_count=reserved_long_count,
             reserved_short_count=reserved_short_count, pending_order_sides_out=pending_order_sides)
 
+        entry_health = EntryHealthGate(current_environment().identity, breaker_file=CIRCUIT_BREAKER_FILE)
+        if _trading_paused:
+            entry_health.block("paused")
+        entry_health.check_protection(okx_rest, current_environment(), all_positions)
+        can_amend = partial(entry_health.allow_amend, partial(is_circuit_breaker_active, usdt_available, open_positions=all_positions))
         _cancelled_limits, pending_inst_ids, reserved_slot_count, reserved_long_count, reserved_short_count = _cancel_pending_limits_stage(
             entries_blocked=entries_blocked, pending_inst_ids=pending_inst_ids, all_factors=all_factors, executed_actions=executed_actions,
             reserved_slot_count=reserved_slot_count, reserved_long_count=reserved_long_count,
             reserved_short_count=reserved_short_count, okx_rest=okx_rest, account=current_environment().identity,
-            load_intents_fn=load_open_intents, cancel_fn=cancel_expired_or_drifted_limit_orders, order_pos_side_fn=_order_pos_side)
+            load_intents_fn=load_open_intents, cancel_fn=partial(cancel_expired_or_drifted_limit_orders, can_amend=can_amend), order_pos_side_fn=_order_pos_side)
 
         session_restricted, _wake_label = _run_event_wakeup_gate(
             cadence_throttled=_cadence_throttled, session_restricted=session_restricted, trading_paused=_trading_paused,
@@ -733,6 +745,7 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
             reserved_long_count=reserved_long_count, reserved_short_count=reserved_short_count, pending_order_sides_out=pending_order_sides)
         ASSET_MARGIN_CAP = effective_single_asset_margin(usdt_available)
 
+    entry_health.after_scan(market_health.call_stats(), cb_active)
     entry_scan_ran = False
     if not cb_active and pool_is_trustworthy() and not session_restricted:
         with _execution_lock() as _entry_lock_ok:
@@ -757,8 +770,10 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
                     notify_trade_open=notify_trade_open, order_margin_gate=order_margin_gate, pyramiding_gate=pyramiding_gate,
                     quantize_size=quantize_size, resolve_entry_prices=resolve_entry_prices, save_trackers=save_trackers,
                     size_for_decision=size_for_decision, submit_protected_limit_order=submit_protected_limit_order,
-                    trade_open_kwargs=trade_open_kwargs, venue_executed_facts=venue_executed_facts, pending_order_sides=pending_order_sides))
+                    trade_open_kwargs=trade_open_kwargs, venue_executed_facts=venue_executed_facts, pending_order_sides=pending_order_sides, entry_health=entry_health))
 
+    elif not cb_active and not session_restricted:
+        entry_health.block("pool_untrusted")
     entry_cycles = _emit_entry_diagnostics_and_outcomes(
         entry_scan_ran=entry_scan_ran, all_factors=all_factors, brain_cache=brain_cache, timestamp_full=timestamp_full,
         log_file=LOG_FILE, data_dir=DATA_DIR, cancelled_limits=_cancelled_limits, env=current_environment(),
@@ -771,10 +786,8 @@ def _execute_portfolio_body(*, _session, session_restricted, restriction_label, 
         DATA_DIR=DATA_DIR, LEDGER_AUTOSYNC_ENABLED=LEDGER_AUTOSYNC_ENABLED, LOG_FILE=LOG_FILE, MAX_CONCURRENT_POSITIONS=MAX_CONCURRENT_POSITIONS,
         WORKSPACE_DIR=WORKSPACE_DIR, __version__=__version__, _atomic_write_json=_atomic_write_json, _run_captured=_run_captured,
         build_state_payload=build_state_payload, evaluate_asset_signal=evaluate_asset_signal, os=os)
-    _emit_cycle_disclosure(
-        broken_venues=_BROKEN_VENUES, entries_blocked=entries_blocked, shape_violations=_shape_violations, session=_session,
-        disclosure_file=CYCLE_DISCLOSURE_FILE, payload_fn=cycle_disclosure_payload, summary_fn=cycle_disclosure_summary,
-        write_snapshot_fn=write_cycle_disclosure_snapshot, write_json=_atomic_write_json)
+    disclose(entries_blocked=entries_blocked, shape_violations=_shape_violations, health_block=entry_health.reason,
+             risk_reason=entry_health.risk_reason, assessed=entry_scan_ran, decisions=brain_cache if entry_scan_ran else None, factors=all_factors)
     _reconcile_outcomes_safe(
         reconcile_fn=reconcile_entry_outcomes, data_dir=DATA_DIR, cycles=entry_cycles, env=current_environment(),
         okx_rest=okx_rest, write_json=_atomic_write_json)

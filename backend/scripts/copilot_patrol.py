@@ -213,18 +213,53 @@ def _build_deterministic_markdown(
     llm_cost: Dict[str, Any],
     funnel: Dict[str, Any],
     graduation: Dict[str, Any],
-    findings: List[Dict[str, str]],
+    findings: List[Dict[str, Any]],
+    issue_tracker: Optional[Dict[str, Any]] = None,
+    proactive_sections: Optional[Dict[str, Any]] = None,
 ) -> str:
     lines: List[str] = [
         f"### 每日只读巡检简报（{generated_at_str}）",
         f"- **综合状态**：`{status.upper()}` · 健康分 **{health_score}/100**（纯只读巡检，未执行任何写盘或调参）",
     ]
+    tracker = issue_tracker or {}
+    if int(tracker.get("recurring_count") or 0) > 0:
+        lines.append(
+            f"- **连续复发追踪**：{tracker['recurring_count']} 项问题已连续多次出现（最长连续 {tracker.get('consecutive_max', 2)} 轮）"
+        )
+    resolved = tracker.get("resolved_since_last") or []
+    if resolved:
+        lines.append(f"- **较上轮已解除**：{', '.join(str(x) for x in resolved[:5])}")
     if findings:
         lines.append("- **重点关注项**：")
         for f in findings[:6]:
-            lines.append(f"  - [{f['severity'].upper()}] {f['title']}：{f['detail']}")
+            rec_info = f.get("recurrence") if isinstance(f.get("recurrence"), dict) else {}
+            streak = int(rec_info.get("consecutive_runs") or 1)
+            streak_tag = f" [连续 {streak} 轮]" if streak >= 2 else ""
+            lines.append(f"  - [{str(f['severity']).upper()}]{streak_tag} {f['title']}：{f['detail']}")
+            if f.get("recommendation"):
+                lines.append(f"    - 建议：{f['recommendation']}")
     else:
         lines.append("- **重点关注项**：无关键异常或风控冲突。")
+
+    psec = proactive_sections or {}
+    hc = psec.get("health_center") if isinstance(psec.get("health_center"), dict) else {}
+    if hc.get("state") and hc.get("state") != "unavailable":
+        lines.append(
+            f"- **统一健康中心**：总状态 `{hc.get('state')}` · 非正常项 {hc.get('non_healthy_count', 0)}"
+        )
+    inc = psec.get("risk_incidents") if isinstance(psec.get("risk_incidents"), dict) else {}
+    if inc and not inc.get("unavailable"):
+        lines.append(
+            f"- **风控事件中心**：未恢复 {inc.get('open_count', 0)} 起 · 近 24h 事故 {inc.get('incidents_24h', 0)} 起 · 拦截意图 {inc.get('blocked_intents_24h', 0)} 次"
+        )
+    arch = psec.get("execution_archive") if isinstance(psec.get("execution_archive"), dict) else {}
+    if arch and not arch.get("unavailable"):
+        slip_txt = f"{arch['avg_slippage_bps']} bps" if arch.get("avg_slippage_bps") is not None else "暂无样本"
+        fee_txt = f"${arch['total_fee_usd']}" if arch.get("total_fee_usd") is not None else "暂无样本"
+        lines.append(
+            f"- **24h 交易执行质量**：委托 {arch.get('orders_24h', 0)} / 成交 {arch.get('filled_24h', 0)} · "
+            f"平均滑点 {slip_txt} · 手续费 {fee_txt} · 拦截决策 {arch.get('non_filled_blocked_24h', 0)} 条"
+        )
 
     ops_firing = int(ops_alerts.get("firing_count") or 0)
     conf_crit = int(conflicts.get("critical_count") or 0)
@@ -266,6 +301,7 @@ def run_copilot_patrol(
     if not _env_bool("ASTRA_COPILOT_PATROL_ENABLED", True) and collectors is None:
         return {"enabled": False, "generated_at": ts}
 
+    from astra_backend.agent.proactive_diagnostics import collect_proactive_diagnostics, enrich_with_recurrence
     from astra_backend.agent.tools_read import execute_read_tool
     from astra_backend.feature_graduation import evaluate_feature_graduation
     from astra_backend.ops_alerts import run_ops_alert_evaluation
@@ -295,57 +331,111 @@ def run_copilot_patrol(
         c_map.get("execution_quality") or (lambda: _evaluate_execution_quality(out_dir)),
         {"alerts": []},
     )
+    proactive = (
+        _safe_call(
+            c_map.get("proactive") or (lambda: collect_proactive_diagnostics(data_dir=out_dir, now_ts=ts)),
+            {"findings": [], "sections": {}},
+        )
+        if (collectors is None or "proactive" in c_map)
+        else {"findings": [], "sections": {}}
+    )
 
-    findings: List[Dict[str, str]] = []
+    raw_findings: List[Dict[str, Any]] = []
     penalty = 0
 
     for rule in ops_alerts.get("rules") or []:
         if isinstance(rule, dict) and rule.get("firing"):
             sev = str(rule.get("severity") or "warning")
             penalty += 25 if sev == "critical" else 10
-            findings.append({
+            rule_id = str(rule.get("rule_id") or rule.get("title") or "alert")
+            raw_findings.append({
+                "issue_key": f"ops_alert:{rule_id}",
                 "severity": sev,
                 "category": "ops_alert",
-                "title": str(rule.get("title") or rule.get("rule_id") or "运维告警"),
+                "title": str(rule.get("title") or rule_id),
                 "detail": str(rule.get("detail") or ""),
+                "evidence": f"ops_alert[{rule_id}] firing=true, {rule.get('detail') or ''}",
+                "impact": "触发系统级运维告警，需核实对应链路是否已降级或失联",
+                "recommendation": "前往系统健康中心与错误日志核查告警根因",
+                "verification": "确认该告警规则停止触发且监控指标回到阈值内",
+                "action_path": "/admin/system/health",
             })
 
     for c in conflicts.get("conflicts") or []:
         if isinstance(c, dict):
             sev = str(c.get("severity") or "warning")
             penalty += 20 if sev == "critical" else 8
-            findings.append({
+            code = str(c.get("code") or c.get("title") or "conflict")
+            raw_findings.append({
+                "issue_key": f"strategy_conflict:{code}",
                 "severity": sev,
                 "category": "strategy_conflict",
-                "title": str(c.get("title") or c.get("code") or "策略冲突"),
+                "title": str(c.get("title") or code),
                 "detail": str(c.get("detail") or ""),
+                "evidence": f"strategy_conflict[{code}] {c.get('detail') or ''}",
+                "impact": "风控参数、提示词或委托路由存在逻辑冲突，可能导致策略无法正常开仓或保护失效",
+                "recommendation": "检查冲突参数并通过 Agent 生成可预览的修正提案，经审批后应用",
+                "verification": "重新运行策略冲突体检确认冲突计数归零",
+                "action_path": "/admin/strategy/settings",
             })
 
     for eq_alert in execution_quality.get("alerts") or []:
         if isinstance(eq_alert, dict):
             sev = str(eq_alert.get("severity") or "warning")
             penalty += int(eq_alert.get("penalty") or 10)
-            findings.append({
+            cat = str(eq_alert.get("category") or "execution_quality")
+            title = str(eq_alert.get("title") or "交易执行质量预警")
+            raw_findings.append({
+                "issue_key": f"{cat}:{title[:40]}",
                 "severity": sev,
-                "category": str(eq_alert.get("category") or "execution_quality"),
-                "title": str(eq_alert.get("title") or "交易执行质量预警"),
+                "category": cat,
+                "title": title,
                 "detail": str(eq_alert.get("detail") or ""),
+                "evidence": str(eq_alert.get("detail") or ""),
+                "impact": "执行或仓位质量偏差会直接拖累净收益表现",
+                "recommendation": "前往交易档案拆解高损耗标的与平仓原因，评估是否需要调整路由或退出参数",
+                "verification": "观察后续统计窗口对应指标恢复至正常区间",
+                "action_path": "/admin/logs/trades",
             })
+
+    for pf in proactive.get("findings") or []:
+        if isinstance(pf, dict):
+            penalty += int(pf.get("penalty") or 0)
+            raw_findings.append(pf)
 
     ready_features = [f["key"] for f in (graduation.get("features") or []) if isinstance(f, dict) and f.get("status") == "ready"]
     if ready_features:
-        findings.append({
+        raw_findings.append({
+            "issue_key": "feature_graduation:ready",
             "severity": "info",
             "category": "feature_graduation",
             "title": "进阶能力具备开启证据",
             "detail": f"以下默认关闭开关已满足证据门槛：{', '.join(ready_features)}",
+            "evidence": f"ready_features={ready_features}",
+            "impact": "仅供参考，不会自动开启任何开关",
+            "recommendation": "可在策略工作台核对回放与影子证据后再决定是否人工审批开启",
+            "verification": "在功能毕业报告中复核样本覆盖与风控边界",
+            "action_path": "/admin/strategy",
         })
+
+    hist_path = out_dir / PATROL_HISTORY_FILENAME
+    history: List[Dict[str, Any]] = []
+    if hist_path.is_file():
+        try:
+            raw_h = json.loads(hist_path.read_text(encoding="utf-8"))
+            if isinstance(raw_h, list):
+                history = [x for x in raw_h if isinstance(x, dict)]
+        except Exception:
+            history = []
+
+    findings, issue_tracker = enrich_with_recurrence(raw_findings, history)
 
     health_score = max(0, min(100, 100 - penalty))
     has_crit = any(f["severity"] == "critical" for f in findings)
     has_warn = any(f["severity"] == "warning" for f in findings)
     status = "critical" if has_crit else ("warning" if has_warn else "healthy")
     gen_str = _dt.datetime.fromtimestamp(ts, tz=BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    proactive_sections = proactive.get("sections") if isinstance(proactive.get("sections"), dict) else {}
 
     digest_md = _build_deterministic_markdown(
         generated_at_str=gen_str,
@@ -357,6 +447,8 @@ def run_copilot_patrol(
         funnel=funnel,
         graduation=graduation,
         findings=findings,
+        issue_tracker=issue_tracker,
+        proactive_sections=proactive_sections,
     )
 
     llm_polished = False
@@ -392,6 +484,7 @@ def run_copilot_patrol(
         "llm_polished": llm_polished,
         "findings_count": len(findings),
         "findings": findings,
+        "issue_tracker": issue_tracker,
         "digest_md": digest_md,
         "sections": {
             "ops_alerts": {
@@ -411,26 +504,19 @@ def run_copilot_patrol(
                 "counter_trend_loss_usdt": execution_quality.get("counter_trend_loss_usdt", 0.0),
                 "alerts_count": len(execution_quality.get("alerts") or []),
             },
+            **proactive_sections,
         },
     }
 
     _atomic_write_json(out_dir / PATROL_LATEST_FILENAME, report)
 
-    hist_path = out_dir / PATROL_HISTORY_FILENAME
-    history: List[Dict[str, Any]] = []
-    if hist_path.is_file():
-        try:
-            raw_h = json.loads(hist_path.read_text(encoding="utf-8"))
-            if isinstance(raw_h, list):
-                history = [x for x in raw_h if isinstance(x, dict)]
-        except Exception:
-            history = []
     history.insert(0, {
         "generated_at": ts,
         "generated_at_bj": gen_str,
         "status": status,
         "health_score": health_score,
         "findings_count": len(findings),
+        "issue_keys": [f["issue_key"] for f in findings],
     })
     _atomic_write_json(hist_path, history[:_MAX_HISTORY])
 

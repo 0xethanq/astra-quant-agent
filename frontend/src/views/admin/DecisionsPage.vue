@@ -39,6 +39,7 @@ import BaseEmpty from '../../components/base/BaseEmpty.vue';
 import BaseTabs from '../../components/base/BaseTabs.vue';
 import BaseDrawer from '../../components/base/BaseDrawer.vue';
 const DecisionMarket = defineAsyncComponent(() => import('./strategy/DecisionMarket.vue'));
+const TradeArchive = defineAsyncComponent(() => import('./TradeArchive.vue'));
 const AuditPage = defineAsyncComponent(() => import('./AuditPage.vue'));
 
 const { t } = useI18n();
@@ -47,13 +48,14 @@ const api = useApi().api;
 const route = useRoute();
 const router = useRouter();
 
-/* ── 一级主维度切换 (运行流 / 报错汇总 / AI决策 / 操作审计) ── */
-type HubTab = 'logs' | 'errors' | 'decisions' | 'audit';
+/* ── 一级主维度切换 (运行流 / 报错汇总 / AI决策 / 交易档案 / 操作审计) ── */
+type HubTab = 'logs' | 'errors' | 'decisions' | 'trades' | 'audit';
 
 const HUB_TAB_PATHS: Record<HubTab, string> = {
   logs: '/admin/logs',
   errors: '/admin/logs/errors',
   decisions: '/admin/logs/decisions',
+  trades: '/admin/logs/trades',
   audit: '/admin/logs/audit',
 };
 
@@ -63,6 +65,7 @@ function resolveHubTab(raw: unknown): HubTab {
   if (s === 'stream' || s === 'logs') return 'logs';
   if (s === 'errors' || s === 'error') return 'errors';
   if (s === 'decisions') return 'decisions';
+  if (s === 'trades') return 'trades';
   if (s === 'audit') return 'audit';
   return 'logs';
 }
@@ -78,6 +81,7 @@ const hubTabs = computed(() => [
   { key: 'logs', label: t('admin.decisions.hubTabLogs') },
   { key: 'errors', label: t('admin.decisions.hubTabErrors'), count: criticalIssues.value.length || undefined },
   { key: 'decisions', label: t('admin.decisions.hubTabDecisions') },
+  { key: 'trades', label: t('admin.trades.title') },
   { key: 'audit', label: t('admin.audit.tabAudit') },
 ]);
 
@@ -368,6 +372,8 @@ function decisionActionIcon(action: string) {
 /* ══════════════════════════════════════════════════
  * 初始化与路由侦听
  * ══════════════════════════════════════════════════ */
+const tradeArchiveRef = ref<{ reset?: () => void } | null>(null);
+
 function handleRefresh() {
   if (currentHubTab.value === 'logs') {
     fetchLogStream(activeLogTab.value);
@@ -375,6 +381,8 @@ function handleRefresh() {
     fetchAllIssues();
   } else if (currentHubTab.value === 'decisions') {
     fetchDecisions();
+  } else if (currentHubTab.value === 'trades') {
+    tradeArchiveRef.value?.reset?.();
   }
 }
 
@@ -1186,6 +1194,10 @@ onMounted(() => {
         </RouterLink>
       </template>
     </BaseDrawer>
+    </div>
+
+    <div v-else-if="currentHubTab === 'trades'" id="dc-panel-trades" role="tabpanel" aria-labelledby="dc-tab-trades" tabindex="0" class="dc-panel">
+      <TradeArchive ref="tradeArchiveRef" />
     </div>
 
     <!-- ══════════════════════════════════════════════════

@@ -152,7 +152,8 @@ CREATE TABLE IF NOT EXISTS order_intents (
     protection_state TEXT NOT NULL,
     protection_algo_ids_json TEXT,
     created_ms INTEGER NOT NULL,
-    updated_ms INTEGER NOT NULL
+    updated_ms INTEGER NOT NULL,
+    filled_ms INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_order_intents_scope_state
@@ -218,8 +219,9 @@ CREATE INDEX IF NOT EXISTS idx_position_lifecycle_version
 ORDER_INTENT_UPDATABLE = frozenset({
     "intent_kind", "venue_order_id", "planned_px", "fill_px", "slippage_bps",
     "requested_sz", "filled_sz", "fee_usdt", "state",
-    "protection_state", "protection_algo_ids_json", "updated_ms",
+    "protection_state", "protection_algo_ids_json", "updated_ms", "filled_ms",
 })
+UNCERTAIN_ORDER_STATES = ("ambiguous", "unresolved", "submit_ambiguous", "submit_unverified", "order_unresolved")
 ORDER_TERMINAL_STATES = frozenset({"filled", "canceled", "rejected"})
 ORDER_RECONCILE_STATES = (
     "reserving", "submitting", "submitted", "ambiguous", "accepted", "live", "partially_filled", "unresolved",
@@ -254,7 +256,7 @@ INTENT_COLS = (
     "client_order_id, intent_id, cycle_id, account_key, venue, environment, "
     "strategy_version_id, inst_id, side, pos_side, order_type, intent_kind, venue_order_id, "
     "planned_px, fill_px, slippage_bps, requested_sz, filled_sz, fee_usdt, "
-    "state, protection_state, protection_algo_ids_json, created_ms, updated_ms"
+    "state, protection_state, protection_algo_ids_json, created_ms, updated_ms, filled_ms"
 )
 POSITION_COLS = (
     "position_uid, account_key, venue, environment, inst_id, pos_side, "
@@ -280,6 +282,11 @@ _STATIC_MIGRATIONS = (
         "order_intents",
         "intent_kind",
         "ALTER TABLE order_intents ADD COLUMN intent_kind TEXT NOT NULL DEFAULT 'entry'",
+    ),
+    (
+        "order_intents",
+        "filled_ms",
+        "ALTER TABLE order_intents ADD COLUMN filled_ms INTEGER",
     ),
 )
 

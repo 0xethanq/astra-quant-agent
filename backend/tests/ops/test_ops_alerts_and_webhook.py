@@ -193,3 +193,35 @@ def test_observability_files_valid_and_include_v94_v95_rules():
     grafana = json.loads((obs_dir / "grafana-dashboard.json").read_text(encoding="utf-8"))
     panel_ids = {p["id"] for p in grafana["panels"]}
     assert 61 in panel_ids and 60 not in panel_ids
+
+
+def test_watchdog_coverage_requires_fresh_positive_evidence_to_resolve(tmp_path):
+    from astra_backend.metrics import collect_protection_watchdog, render_prometheus
+
+    store = GatewayStore(tmp_path / "gw.db")
+    state = tmp_path / "protection_watchdog_state.json"
+    now = 1_700_000_000
+    events = []
+
+    def evaluate(report):
+        state.write_text(json.dumps(report), encoding="utf-8")
+        snapshot = _healthy_snapshot(now)
+        snapshot["protection_watchdog"] = collect_protection_watchdog(state)
+        result = run_ops_alert_evaluation(
+            snapshot=snapshot, now=now, store=store,
+            publish_fn=lambda **kw: events.append(kw["payload"]["status"]),
+        )
+        rule = next(r for r in result["rules"] if r["rule_id"] == "watchdog_coverage_gap")
+        return rule, render_prometheus(snapshot)
+
+    healthy = {"ts": now, "errors": [], "warnings": [], "checked_positions": 1}
+    rule, metrics = evaluate({**healthy, "warnings": ["uncovered_missing_targets:BTC-USDT-SWAP:long"]})
+    assert rule["firing"] and "未覆盖" in rule["detail"]
+    assert "astra_protection_watchdog_uncovered_count 1" in metrics
+    for unsafe in ({}, {"ts": now}, {**healthy, "ts": now - 301}, {**healthy, "errors": None}):
+        rule, _ = evaluate(unsafe)
+        assert rule["firing"] and "正常" not in rule["detail"]
+        assert events == ["firing"]
+    rule, _ = evaluate({**healthy, "warnings": ["trackers_unreadable_writeback_skipped"]})
+    assert not rule["firing"]
+    assert events == ["firing", "resolved"]

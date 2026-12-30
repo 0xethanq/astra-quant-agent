@@ -655,5 +655,29 @@ class CouncilSuccessPathBugTests(_Harness, unittest.TestCase):
         self.assertLess(guard, use)
 
 
+class ForwardAttributionTests(_Harness):
+    def test_short_exit_uses_active_position_from_brain_context(self):
+        from scripts.brain.cycle_parts import normalize_position_management
+        from astra_backend.attribution import live_forward as fwd
+
+        acct = "okx:demo:forward"
+        sym = "BTC-USDT-SWAP"
+        pos = {"instId": sym, "posSide": "short", "pos": "100", "ctVal": None, "trailingStopPx": "110"}
+        now = int(time.time())
+        with patch.object(fwd, "_dir", return_value=self.root):
+            result = self._run(
+                brain_output=_plan(decisions={sym: {"action": "WAIT", "summary_reason": "manage position"}},
+                                   position_management=[{"instId": sym, "action": "CLOSE_MARKET"}]),
+                packages=[{"instId": sym, "price": "100", "ctVal": "0.1"}],
+                runtime_context={"account_key": acct, "active_positions": [pos], "equity_usdt": "20000"},
+                _normalize_position_management=normalize_position_management,
+                time=SimpleNamespace(time=lambda: now),
+            )
+            self.assertIsNotNone(result, self.health)
+            fwd.step_live_forward_ledger(acct, all_factors=[{"instId": sym, "price": "110"}], now_ms=(now + 60) * 1000)
+            summary = fwd.get_live_forward_ai_attribution(acct)
+            self.assertEqual(summary["early_exit_net_impact_usdt"], "101.00")
+
+
 if __name__ == "__main__":
     unittest.main()

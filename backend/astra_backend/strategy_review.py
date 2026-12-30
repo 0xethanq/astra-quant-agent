@@ -156,6 +156,7 @@ _REPLAY_BLOCKS = {"venue", "candidate", "market", "dates", "costs", "incomplete"
                   "llm_budget_halted", "llm_incomplete"}
 _HARD_REJECT_GAPS = _REPLAY_BLOCKS | {
     "ai_lab_incomplete", "ai_lab_candidate", "ai_lab_budget_halted", "ai_lab_low_coverage",
+    "live_requires_evidence",
 }
 
 
@@ -165,6 +166,7 @@ def _build_review_verdict(
     replay: dict | None,
     shadow: dict | None,
     baseline: dict | None,
+    account_mode: str = "demo",
 ) -> dict:
     hard_blocks = [g for g in gaps if g in _HARD_REJECT_GAPS]
     if hard_blocks:
@@ -199,6 +201,7 @@ def _build_review_verdict(
     ]
     return {
         "status": status,
+        "environment_policy": "live_strict" if account_mode == "live" else "demo_permissive",
         "blocking_gaps": hard_blocks,
         "evidence_gaps": [g for g in gaps if g not in _HARD_REJECT_GAPS],
         "checklist": checklist,
@@ -252,6 +255,17 @@ def _ai_lab(account: str, candidate: str, lab_job_id: str, gaps: list[str]) -> d
     }
 
 
+def _cloud_target(row: dict, *keys: str) -> bool:
+    for key in keys:
+        if key in row:
+            try:
+                price = Decimal(str(row[key] or 0))
+                return price.is_finite() and price > 0
+            except InvalidOperation:
+                return False
+    return False
+
+
 def build_handoff_preview(
     account: str,
     candidate_version: dict,
@@ -260,36 +274,35 @@ def build_handoff_preview(
 ) -> dict:
     """Build read-only pre-publish in-flight position handoff and rollback guidance preview."""
     handoff_mode = str(candidate_version.get("position_handoff") or "isolate_legacy")
-    venue = account.partition(":")[0] if ":" in account else ""
-    open_positions: list[dict] = []
-    unprotected_count = 0
-    try:
-        import astra_backend.dashboard_cache as _dash
+    from astra_backend.dashboard_cache import handoff_positions
 
-        cache = getattr(_dash, "CACHE_DATA", None)
-        rows = cache.get("positions") if isinstance(cache, dict) else []
-        for row in rows or ():
-            if not isinstance(row, dict):
-                continue
-            row_venue = str(row.get("venue") or "").strip().lower()
-            if venue and row_venue and row_venue != venue:
-                continue
-            inst_id = str(row.get("instId") or row.get("symbol") or "").strip()
-            if not inst_id:
-                continue
-            has_sl = bool(row.get("slTriggerPx") or row.get("sl_trigger_px") or row.get("stopLoss"))
-            has_tp = bool(row.get("tpTriggerPx") or row.get("tp_trigger_px") or row.get("takeProfit"))
-            if not has_sl:
-                unprotected_count += 1
-            open_positions.append({
-                "inst_id": inst_id,
-                "pos_side": str(row.get("posSide") or row.get("side") or "net"),
-                "notional_usdt": row.get("notionalUsd") or row.get("notional_usdt"),
-                "has_cloud_sl": has_sl,
-                "has_cloud_tp": has_tp,
-            })
-    except Exception:
-        open_positions = []
+    rows = handoff_positions(account)
+    open_positions = []
+    unprotected_count = 0
+    unknown_count = 0
+    for row in rows or ():
+        inst_id = str(row.get("instId") or row.get("symbol") or "").strip()
+        if not inst_id:
+            rows = None
+            open_positions.clear()
+            break
+        readable = row.get("protectionReadable") is not False
+        has_sl = _cloud_target(row, "exchangeSl", "slTriggerPx", "sl_trigger_px", "stopLoss") if readable else None
+        has_tp = _cloud_target(row, "exchangeTp", "tpTriggerPx", "tp_trigger_px", "takeProfit") if readable else None
+        status = row.get("protectionStatus")
+        # Current snapshots carry the dashboard's pre-rounding SL verdict. Legacy rows only had trigger prices.
+        covered = row.get("stopCoverageVerified", has_sl)
+        if not readable or covered is None or status in {"unknown", "unknown_stale", "verification_stale"}:
+            unknown_count += 1
+        elif not has_sl or not covered or status == "unprotected":
+            unprotected_count += 1
+        open_positions.append({
+            "inst_id": inst_id,
+            "pos_side": str(row.get("posSide") or row.get("side") or "net"),
+            "notional_usdt": row.get("notionalUsd") or row.get("notional_usdt"),
+            "has_cloud_sl": has_sl,
+            "has_cloud_tp": has_tp,
+        })
 
     is_first_activation = baseline_version_id is None
     behavior_summary = (
@@ -305,8 +318,9 @@ def build_handoff_preview(
     return {
         "account_scope": account,
         "position_handoff": handoff_mode,
-        "open_positions_count": len(open_positions),
-        "unprotected_positions_count": unprotected_count,
+        "open_positions_count": len(open_positions) if rows is not None else None,
+        "unprotected_positions_count": unprotected_count if rows is not None and (unprotected_count or not unknown_count) else None,
+        "unknown_protection_count": unknown_count if rows is not None else None,
         "open_positions": open_positions[:20],
         "behavior_summary": behavior_summary,
         "is_first_activation": is_first_activation,
@@ -335,9 +349,14 @@ def strategy_review(account: str, candidate: str, job_id: str | None, *, lab_job
             gaps.append("forward_ai_negative_net_value")
         if int(fwd.get("budget_halted_count") or 0) > 0:
             gaps.append("shadow_llm_budget_halted")
+    account_mode = account.split(":", 2)[1] if account.count(":") >= 2 else "unknown"
+    if account_mode == "live" and replay is None and shadow is None:
+        gaps.append("live_requires_evidence")
     ai_lab = _ai_lab(account, candidate, lab_job_id, gaps) if lab_job_id else None
     baseline_meta = _version(base) if base else None
-    verdict = _build_review_verdict(gaps=gaps, replay=replay, shadow=shadow, baseline=baseline_meta)
+    verdict = _build_review_verdict(
+        gaps=gaps, replay=replay, shadow=shadow, baseline=baseline_meta, account_mode=account_mode,
+    )
     review = {
         "revision": state["review_revision"], "job_id": job_id,
         "account_scope": account, "baseline": baseline_meta, "candidate": target,

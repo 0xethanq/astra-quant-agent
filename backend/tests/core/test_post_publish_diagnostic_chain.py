@@ -136,3 +136,30 @@ def test_task06_runtime_confirmation_and_first_divergence_trace_chain(tmp_path, 
     resp = client.get("/api/v1/admin/strategy-workbench/runtime-diagnostics")
     assert resp.status_code == 200
     assert resp.json()["loaded_version_status"] == "version_mismatch"
+
+
+def test_only_uncertain_orders_trigger_recovery_guidance(tmp_path, monkeypatch):
+    monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
+    store = TraceStore(tmp_path / "trace.db")
+    acct = "okx:demo:orders"
+
+    def order(state, account=acct):
+        store.upsert_order_intent(
+            client_order_id=account + state, account_key=account, venue="okx", environment="demo",
+            cycle_id="cycle", intent_id=state, inst_id="BTC-USDT-SWAP", side="buy", order_type="limit",
+            state=state,
+        )
+
+    for state in ("live", "accepted", "partially_filled", "reserving", "submitting", "submitted"):
+        order(state)
+    order("ambiguous", "okx:demo:other")
+    diag = build_runtime_diagnostics(acct, trace_store=store, shadow_report={})
+    assert diag["ambiguous_orders_count"] == 0
+    assert not diag["anomalies"]
+    assert "暂停" not in diag["recovery_guidance"]
+    for state in ("ambiguous", "unresolved"):
+        order(state)
+    diag = build_runtime_diagnostics(acct, trace_store=store, shadow_report={})
+    assert diag["ambiguous_orders_count"] == 2
+    assert "ambiguous_or_unconfirmed_orders" in diag["anomalies"]
+    assert len(store.list_ambiguous_or_live_intents(account_key=acct)) == 8
