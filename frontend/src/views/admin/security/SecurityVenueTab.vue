@@ -57,12 +57,6 @@ const {
   <div class="sv-stack">
     <!-- Unified Environment Switch -->
     <SettingsSection :title="t('admin.security.unifiedEnvTitle')" :icon="ShieldCheck">
-      <template #actions>
-        <span class="badge mono" :class="isUnifiedLive ? 'badge-warn' : 'badge-accent'">
-          {{ isUnifiedLive ? t('admin.security.envLive') : t('admin.security.optDemo') }}
-        </span>
-      </template>
-
       <div class="sc-group">
         <span class="form-label">{{ t('admin.security.unifiedEnvLabel') }}</span>
         <div class="seg seg-compact" role="group" :aria-label="t('admin.security.unifiedEnvLabel')">
@@ -112,7 +106,6 @@ const {
       </template>
 
       <div class="sc-group">
-        <span class="form-label">{{ t('admin.security.orderModeTitle') }}</span>
         <div class="seg seg-compact" role="group" :aria-label="t('admin.security.orderModeTitle')">
           <button
             type="button"
@@ -147,12 +140,6 @@ const {
 
     <!-- Scale-Out -->
     <SettingsSection :title="t('admin.security.scaleOutTitle')" :icon="TrendingUp">
-      <template #actions>
-        <span class="badge" :class="scaleOutEnabled ? 'badge-up' : 'badge-neutral'">
-          {{ scaleOutEnabled ? t('admin.security.scaleOutEnabledTag') : t('admin.security.scaleOutDisabledTag') }}
-        </span>
-      </template>
-
       <div class="sc-group">
         <div class="wb-toggle-row">
           <div class="wb-setting-meta">
@@ -205,16 +192,6 @@ const {
         </div>
 
         <div class="sc-venue-body">
-          <div class="field-stack">
-            <span class="form-label">{{ t('admin.security.endpointTier') }}</span>
-            <div class="sc-env-indicator">
-              <span class="badge mono" :class="isUnifiedLive ? 'badge-warn' : 'badge-accent'">
-                {{ isUnifiedLive ? t('admin.security.envLive') : t('admin.security.envDemoOkx') }}
-              </span>
-              <span class="sc-env-hint">{{ t('admin.security.envFollowsUnified') }}</span>
-            </div>
-          </div>
-
           <div class="sc-creds">
             <div class="sc-creds-header">
               <span class="form-label">
@@ -476,16 +453,6 @@ const {
   flex-direction: column;
   gap: var(--ds-space-4);
   padding: var(--ds-space-4) 0;
-}
-.sc-env-indicator {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-  flex-wrap: wrap;
-}
-.sc-env-hint {
-  font-size: var(--text-xs);
-  color: var(--ds-color-text-description);
 }
 .sc-creds {
   display: flex;

@@ -227,9 +227,6 @@ onMounted(() => {
   <div class="pol">
     <PageHeader :embedded="props.embedded" :title="t('admin.policySnapshot.title')">
       <template #actions>
-        <span v-if="snapshotData?.policy_version" class="badge badge-accent mono">
-          {{ snapshotData.policy_version }}
-        </span>
         <button type="button" class="btn btn-ghost btn-sm" :disabled="refreshing" @click="fetchSnapshot">
           <RefreshCw :size="14" :class="refreshing && 'animate-spin shrink-0'" />
           <span>{{ refreshing ? t('admin.policySnapshot.btn.refreshing') : t('admin.policySnapshot.btn.refresh') }}</span>

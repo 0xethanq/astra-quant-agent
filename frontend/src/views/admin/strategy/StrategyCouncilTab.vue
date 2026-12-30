@@ -234,9 +234,9 @@ async function runTestDebate() {
           </div>
           <div class="st-inline-controls">
             <select id="st-consensus" v-model="consensusMode" class="field" :aria-label="t('admin.strategy.councilConsensusMode')" :disabled="!isSuperadmin">
-              <option value="standard">standard</option>
-              <option value="cross_examination">cross_examination</option>
-              <option value="debate">debate</option>
+              <option value="standard">{{ t('admin.strategy.councilConsensusOptions.standard') }}</option>
+              <option value="cross_examination">{{ t('admin.strategy.councilConsensusOptions.cross_examination') }}</option>
+              <option value="debate">{{ t('admin.strategy.councilConsensusOptions.debate') }}</option>
             </select>
             <input
               v-model.number="timeoutSeconds"
@@ -345,10 +345,9 @@ async function runTestDebate() {
     <section v-for="id in roleIds" :key="id" class="card">
       <header class="card-head">
         <div class="st-role-head">
-          <h3 class="card-title">{{ roleDrafts[id].name }}</h3>
-          <span class="badge mono">{{ id }}</span>
+          <h3 class="card-title" :title="id">{{ roleDrafts[id].name }}</h3>
           <span
-            class="badge mono"
+            class="badge"
             :class="healthByRole[id]?.registered !== false ? 'badge-up' : 'badge-warn'"
           >
             {{ healthByRole[id]?.registered !== false ? t('admin.strategy.councilModelRegistered') : t('admin.strategy.councilModelFallback') }}
@@ -382,9 +381,9 @@ async function runTestDebate() {
           <label class="field-stack">
             <span class="form-label">{{ t('admin.strategy.councilRoleReasoning') }}</span>
             <select v-model="roleDrafts[id].reasoning_effort" class="field" :aria-label="t('admin.strategy.councilRoleReasoning')" :disabled="!isSuperadmin">
-              <option value="low">low</option>
-              <option value="medium">medium</option>
-              <option value="high">high</option>
+              <option value="low">{{ t('admin.strategy.effortOptions.low') }}</option>
+              <option value="medium">{{ t('admin.strategy.effortOptions.medium') }}</option>
+              <option value="high">{{ t('admin.strategy.effortOptions.high') }}</option>
             </select>
           </label>
           <label class="field-stack">

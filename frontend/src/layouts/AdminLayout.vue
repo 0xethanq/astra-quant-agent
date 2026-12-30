@@ -88,6 +88,12 @@ const currentMeta = computed(() => {
 const operatorInitial = computed(() => (auth.user?.username || 'A').slice(0, 1).toUpperCase());
 const strictPromo = computed(() => editionState.strict_promo_mode);
 const repoHref = computed(() => editionState.repo_url || OFFICIAL_REPO);
+const shellContextTitle = computed(() => {
+  const ctx = shellContext.value;
+  if (!ctx) return '';
+  const sync = ctx.last_sync_at_ms ? fmtDateTime(ctx.last_sync_at_ms, activeTz.value).slice(-8) : '';
+  return [ctx.venue, ctx.masked_account, ctx.active_version_name, sync].filter(Boolean).join(' · ');
+});
 const skillsGuideHref = computed(() => editionState.docs_guide_url || editionState.tradeskill_url || SKILLHUB_SITE);
 
 function go(path: string) {
@@ -302,22 +308,14 @@ watch(() => auth.isAuthenticated, (ok) => {
         <div v-show="isImmersiveAgent" id="agent-toolbar" class="min-w-0 flex-1" />
         <h1 v-if="!isImmersiveAgent && currentMeta" class="min-w-0 truncate text-lg font-semibold tracking-tight">{{ t(currentMeta.labelKey) }}</h1>
 
-        <div v-if="shellContext" class="wb-ctx-strip ml-auto hidden lg:flex items-center gap-1.5 text-xs mono">
-          <span class="badge">{{ shellContext.venue }}</span>
-          <span class="badge" :class="shellContext.environment === 'live' ? 'badge-warn' : 'badge-accent'">
-            {{ shellContext.environment === 'live' ? 'LIVE' : 'DEMO' }}
-          </span>
-          <span class="wb-ctx-text truncate max-w-[140px]" :title="shellContext.account_scope">
-            {{ shellContext.masked_account }}
-          </span>
-          <span class="wb-ctx-sep">·</span>
-          <span class="wb-ctx-text truncate max-w-[150px]" :title="shellContext.active_version_name">
-            {{ shellContext.active_version_name }}
-          </span>
-          <span v-if="shellContext.last_sync_at_ms" class="wb-ctx-sync">
-            {{ fmtDateTime(shellContext.last_sync_at_ms, activeTz).slice(-8) }}
-          </span>
-        </div>
+        <span
+          v-if="shellContext"
+          class="badge mono ml-auto shrink-0"
+          :class="shellContext.environment === 'live' ? 'badge-warn' : 'badge-accent'"
+          :title="shellContextTitle"
+        >
+          {{ shellContext.environment === 'live' ? 'LIVE' : 'DEMO' }}
+        </span>
 
         <span v-if="tradingPaused !== null" role="status" class="badge shrink-0"
           :class="[tradingPaused ? 'badge-warn' : 'badge-up', !shellContext ? 'ml-auto' : '']">
@@ -755,18 +753,6 @@ watch(() => auth.isAuthenticated, (ok) => {
 .wb-main.is-immersive .wb-content {
   max-width: 100%;
   gap: 0;
-}
-.wb-ctx-strip {
-  color: var(--ds-color-text-description);
-  padding: 0 var(--ds-space-2);
-}
-.wb-ctx-text {
-  color: var(--ds-color-text-primary);
-}
-.wb-ctx-sep,
-.wb-ctx-sync {
-  color: var(--ds-color-text-description);
-  opacity: 0.8;
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -23,11 +23,9 @@ const {
   bandFacts,
   config,
   loadPositions,
-  isUnifiedLive,
   loadAll,
   loadError,
   loading,
-  orderMode,
 } = ctx;
 
 const TABS = computed<{ key: SecurityTabKey; label: string }[]>(() => [
@@ -96,12 +94,6 @@ watch(activeTab, (next) => {
   <div class="sc">
     <PageHeader :title="t('nav.admin.account')">
       <template #actions>
-        <span class="badge mono" :class="isUnifiedLive ? 'badge-warn' : 'badge-accent'">
-          {{ isUnifiedLive ? t('admin.security.envLive') : t('admin.security.optDemo') }}
-        </span>
-        <span class="badge badge-accent mono">
-          {{ orderMode === 'smart' ? t('admin.security.optSmart') : orderMode === 'market' ? t('admin.security.optMarket') : t('admin.security.optLimit') }}
-        </span>
         <button type="button" class="btn btn-ghost btn-sm" :disabled="loading" @click="refreshAccount">
           <Loader2 v-if="loading && config" :size="14" class="animate-spin shrink-0" />
           <RefreshCw v-else :size="14" />

@@ -48,7 +48,7 @@ function anomalyLabel(code: string) {
         class="badge mono"
         :class="runtimeDiag.live_forward_ai_attribution.negative_ai_warning ? 'badge-down' : 'badge-accent'"
       >
-        Live AI Net {{ runtimeDiag.live_forward_ai_attribution.net_ai_value_usdt }} U
+        {{ t('admin.strategy.runtimeLiveAiNet', undefined, { val: runtimeDiag.live_forward_ai_attribution.net_ai_value_usdt }) }}
       </span>
       <span
         v-for="code in (runtimeDiag.anomalies || [])"

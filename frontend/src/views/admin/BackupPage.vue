@@ -427,9 +427,6 @@ onMounted(load)
   <div class="bk">
     <PageHeader :title="t('nav.admin.system')">
       <template v-if="activeTab === 'backup'" #actions>
-        <span class="badge" :class="simple?.configured ? 'badge-up' : 'badge-warn'">
-          {{ simple?.configured ? t('admin.backup.targetConfigured') : t('admin.backup.targetNotConfigured') }}
-        </span>
         <button type="button" class="btn btn-ghost btn-sm" :disabled="loading" @click="load">
           <Loader2 v-if="loading && simple" :size="14" class="animate-spin shrink-0" />
           <RefreshCw v-else :size="14" />

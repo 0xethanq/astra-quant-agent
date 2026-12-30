@@ -271,7 +271,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="wb-toolbar">
-          <span class="badge mono">{{ t('admin.strategy.sessionTimezoneLabel') }}: {{ sessTimezone }}</span>
+          <span />
           <button type="button" class="btn btn-primary btn-sm" :disabled="!isSuperadmin || savingSession" @click="saveSession">
             <Loader2 v-if="savingSession" :size="13" class="animate-spin shrink-0" />
             <Save v-else :size="13" />
@@ -293,12 +293,11 @@ onBeforeUnmount(() => {
         <div class="st-jobs-grid">
           <div v-for="j in jobsCatalog" :key="j.job_id" class="st-job-card">
             <div class="st-job-top">
-              <strong>{{ j.label || j.job_id }}</strong>
+              <strong :title="j.script">{{ j.label || j.job_id }}</strong>
               <span class="badge mono" :class="j.running ? 'badge-accent' : ''">
                 {{ j.running ? t('admin.strategy.jobsRunningBadge') : j.timeout + 's' }}
               </span>
             </div>
-            <code class="mono st-muted">{{ j.script }}</code>
             <button
               type="button"
               class="btn btn-ghost btn-sm"

@@ -708,8 +708,8 @@ onUnmounted(() => {
           <p v-if="active?.hypothesis" class="workshop-muted">{{ active.hypothesis }}</p>
         </div>
         <div class="workshop-hero-actions">
-          <a href="#strategy-replay" class="btn btn-ghost btn-sm">{{ t('admin.strategy.workbenchBacktest') }}</a>
-          <a href="#strategy-shadow" class="btn btn-ghost btn-sm">{{ t('admin.strategy.workbenchShadowTitle') }}</a>
+          <a v-if="showResearchSections" href="#strategy-replay" class="btn btn-ghost btn-sm">{{ t('admin.strategy.workbenchBacktest') }}</a>
+          <a v-if="showResearchSections" href="#strategy-shadow" class="btn btn-ghost btn-sm">{{ t('admin.strategy.workbenchShadowTitle') }}</a>
           <RouterLink v-if="chosen" class="btn btn-ghost btn-sm"
             :to="{ path: '/admin/agent', query: { prompt: t('admin.strategy.hubResearchDraft', undefined, { id: chosen.id }) } }">
             {{ t('admin.strategy.hubResearchReview') }}

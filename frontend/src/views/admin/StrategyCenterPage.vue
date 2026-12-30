@@ -126,6 +126,13 @@ const SETTINGS_PATHS: Record<SettingsSubTab, string> = {
 
 const isPaused = computed(() => Boolean(state.value?.trading_paused));
 
+const orderModeLabel = computed(() => {
+  const mode = String(state.value?.risk?.order_mode || 'limit').toLowerCase();
+  if (mode === 'market') return t('admin.strategy.riskOrderMarket');
+  if (mode === 'smart') return t('admin.strategy.riskOrderSmart');
+  return t('admin.strategy.riskOrderLimit');
+});
+
 function stripTabQuery() {
   const query = { ...route.query };
   delete query.tab;
@@ -318,7 +325,7 @@ onMounted(loadState);
         </div>
         <div class="st-kpi-cell">
           <span class="st-kpi-label">{{ t('admin.strategy.kpiOrderMode') }}</span>
-          <strong class="st-kpi-value mono">{{ state.risk?.order_mode || 'limit' }}</strong>
+          <strong class="st-kpi-value">{{ orderModeLabel }}</strong>
         </div>
         <div class="st-kpi-cell">
           <span class="st-kpi-label">{{ t('admin.strategy.kpiCouncil') }}</span>
@@ -342,12 +349,6 @@ onMounted(loadState);
               {{ swActiveStrategy?.name || t('admin.strategy.activeBannerDefault') }}
             </strong>
             <span v-if="swState.active_version" class="badge mono">{{ String(swState.active_version).slice(0, 8) }}</span>
-            <span class="badge badge-accent mono">
-              {{ t('admin.strategy.workbenchMode.llm_portfolio_v2') }}
-            </span>
-            <span v-if="swState.account_scope" class="badge mono">
-              {{ t('admin.strategy.activeBannerAccount', undefined, { scope: swState.account_scope }) }}
-            </span>
             <span v-if="swState.shadow_status === 'active'" class="badge badge-up mono">
               {{ t('admin.strategy.activeBannerShadowActive', undefined, { id: String(swState.shadow_candidate_version_id || '').slice(0, 8) }) }}
             </span>

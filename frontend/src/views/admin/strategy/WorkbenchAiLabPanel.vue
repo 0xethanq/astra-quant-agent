@@ -291,7 +291,6 @@ async function runAttributionLab() {
   <section class="card ailab-panel">
     <div class="ailab-head">
       <h2>{{ t('admin.strategy.aiLabTitle') }}</h2>
-      <span class="badge mono">{{ state.account_scope }}</span>
     </div>
     <p class="ailab-muted">{{ t('admin.strategy.aiLabRunHint') }}</p>
 

@@ -382,7 +382,6 @@ onBeforeUnmount(closeQqModal)
 
 <template>
   <div class="nf">
-    <ReportPanel mode="daily" />
     <PageHeader :title="t('nav.admin.notify')">
       <template #actions>
         <button type="button" class="btn btn-ghost btn-sm" :disabled="loading" @click="loadConfig()">
@@ -601,6 +600,8 @@ onBeforeUnmount(closeQqModal)
         </section>
       </template>
     </template>
+
+    <ReportPanel mode="daily" />
 
     <!-- ══ OpenID 捕获 ══ -->
     <BaseDialog

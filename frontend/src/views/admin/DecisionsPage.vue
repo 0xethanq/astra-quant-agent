@@ -977,7 +977,7 @@ onMounted(() => {
           <tbody>
             <tr v-for="cyc in traceCycles" :key="cyc.cycle_id">
               <th scope="row" class="mono">{{ String(cyc.cycle_id).slice(0, 12) }}</th>
-              <td class="mono">{{ cyc.strategy_version_id ? String(cyc.strategy_version_id).slice(0, 8) : 'default' }} · {{ cyc.strategy_schema || 'legacy' }}</td>
+              <td class="mono" :title="cyc.strategy_schema || undefined">{{ cyc.strategy_version_id ? String(cyc.strategy_version_id).slice(0, 8) : t('admin.strategy.workbenchDefault') }}</td>
               <td class="mono">
                 <span v-if="cyc.trigger_type === 'news_event'" class="badge badge-accent">
                   {{ t('admin.decisions.traceTriggerNewsEvent') }}

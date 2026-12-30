@@ -870,4 +870,26 @@ export const enAdminStrategy = {
     recent_ai_fail_closed: 'Recent AI fail-closed blocks',
     recent_data_unavailable: 'Recent market data unavailable',
   },
+  handoffLabel: {
+    isolate_legacy: 'Isolate legacy',
+    adopt_existing: 'Adopt existing',
+  },
+  effectiveProfileSummary: 'Every {cadence}m · {handoff} · {routing}',
+  effectiveCouncilOn: 'Council ON',
+  runtimeLiveAiNet: 'Live AI Net {val} U',
+  riskSuiteCustom: 'Custom',
+  councilConsensusOptions: {
+    standard: 'Standard',
+    cross_examination: 'Cross-examination',
+    debate: 'Debate',
+  },
+  effortOptions: {
+    low: 'Low',
+    medium: 'Medium',
+    high: 'High',
+  },
+  evoDepthOptions: {
+    standard: 'Standard',
+    deep: 'Deep',
+  },
 };
