@@ -13,23 +13,33 @@ _MAX_MINUTES = 60
 _log = logging.getLogger(__name__)
 
 
-def _minutes(rows, start_ms, now_ms):
+def _closed_bars(rows, start_ms, now_ms, interval_ms):
     bars = {}
-    for row in select_closed_bars(rows, interval_ms=_MINUTE_MS, as_of_ms=now_ms):
+    for row in select_closed_bars(rows, interval_ms=interval_ms, as_of_ms=now_ms):
         try:
             ts = int(row[0])
             prices = [Decimal(str(v)) for v in row[1:5]]
         except (InvalidOperation, ValueError, TypeError, OverflowError) as exc:
-            _log.debug("Invalid shadow minute (%s)", type(exc).__name__)
+            _log.debug("Invalid shadow candle (%s)", type(exc).__name__)
             continue
-        if ts < start_ms or ts % _MINUTE_MS or not all(p.is_finite() and p > 0 for p in prices):
+        if ts < start_ms or ts % interval_ms or not all(p.is_finite() and p > 0 for p in prices):
             continue
         op, high, low, close = prices
         if not low <= min(op, close) <= max(op, close) <= high:
             continue
-        bars[ts] = dict(ts_ms=ts + _MINUTE_MS - 1, end_ms=ts + _MINUTE_MS, open=str(op), high=str(high),
+        bars[ts] = dict(ts_ms=ts + interval_ms - 1, end_ms=ts + interval_ms, open=str(op), high=str(high),
                         low=str(low), close=str(close))
     return bars
+
+
+def has_snapshot_range(factor, now_ms):
+    """The trader carries OHLC in closed range bars. These never prove a fill."""
+    if (factor.get("high") or factor.get("high_15m")) and (factor.get("low") or factor.get("low_15m")):
+        return True
+    interval = 15 * _MINUTE_MS
+    latest = (now_ms // interval - 1) * interval
+    bars = _closed_bars(factor.get("range_bars_15m"), latest, now_ms, interval)
+    return latest in bars
 
 
 def _starts(last_ms, orders, positions):
@@ -66,14 +76,14 @@ def load_trade_minutes(arms, symbols, now_ms, venue, warehouse, *, online=False)
         bars = by_symbol[iid] = {}
         try:
             rows = warehouse.query_candles(venue, iid, "1m", start, end_ms - _MINUTE_MS, limit=_MAX_MINUTES)
-            bars.update(_minutes(rows, start, now_ms))
+            bars.update(_closed_bars(rows, start, now_ms, _MINUTE_MS))
         except Exception as exc:
             _log.warning("Shadow minute warehouse unavailable for %s (%s)", iid, type(exc).__name__)
         if online and venue == active_venue() and len(bars) < (end_ms - start) // _MINUTE_MS:
             from scripts.market_data_service import fetch_candles
             try:
                 rows = fetch_candles(iid, bar="1m", limit=_MAX_MINUTES + 2, timeout=3.0)
-                for ts, bar in _minutes(rows, start, now_ms).items():
+                for ts, bar in _closed_bars(rows, start, now_ms, _MINUTE_MS).items():
                     bars.setdefault(ts, bar)
             except Exception as exc:
                 _log.warning("Shadow minute feed unavailable for %s (%s)", iid, type(exc).__name__)

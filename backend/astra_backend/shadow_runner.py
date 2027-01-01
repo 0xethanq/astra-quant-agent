@@ -21,10 +21,11 @@ from astra_backend.attribution.forward_shadow import (
 from astra_backend.exchanges.base import canonical_base
 from astra_backend.file_locks import file_lock, try_file_lock
 from astra_backend.policy.io import _atomic_write_json
+from astra_backend.replay.loader import SHADOW_MAX_REQUEST_SECONDS
 from astra_backend.sandbox.adapter import SandboxExchangeAdapter
 from astra_backend.sandbox.data_warehouse import DEFAULT_DB_PATH, MarketReplayWarehouse
 from astra_backend.sandbox.replay import dispatch_sandbox_signals
-from astra_backend.shadow_matching import advance_shadow_market, load_trade_minutes
+from astra_backend.shadow_matching import advance_shadow_market, has_snapshot_range, load_trade_minutes
 from astra_backend.shadow_evaluation import _evaluate_shadow_decisions as _eval_shadow_decisions_impl, decision_summary
 from astra_backend.strategy_replay import (
     _load_replay_instrument_specs,
@@ -46,7 +47,8 @@ __all__ = [
 
 _logger = logging.getLogger(__name__)
 MAX_CONCURRENT_SHADOW_ARMS = 5
-SHADOW_STEP_TIMEOUT = 45
+# One inference plus an optional post-close re-evaluation, then persist the step.
+SHADOW_STEP_TIMEOUT = 2 * SHADOW_MAX_REQUEST_SECONDS + 5
 
 
 def _shadow_dir(state_dir: Optional[Path] = None) -> Path:
@@ -466,8 +468,7 @@ def _step_single_session_file(
         should_call_llm = cadence_due and not skip_llm_budget_halted
         if cadence_due:
             session["due"] = session.get("due", 0) + 1
-        price_only = any(not ((f.get("high") or f.get("high_15m")) and
-                              (f.get("low") or f.get("low_15m"))) for f in factors)
+        price_only = any(not has_snapshot_range(f, now_ms) for f in factors)
         if price_only:
             session["price_only"] = session.get("price_only", 0) + 1
 

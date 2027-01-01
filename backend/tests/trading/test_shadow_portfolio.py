@@ -660,6 +660,83 @@ def test_default_primary_and_unmatched_new_baseline(tmp_path):
     assert history["start_ms"] == 1
 
 
+@pytest.mark.parametrize(("configured", "expected"), [(300, 300), (25, 25), (1800, 300)])
+def test_shadow_reasoning_deadline_and_settlement(portfolio_env, monkeypatch, configured, expected):
+    from astra_backend import llm_manager, shadow_portfolio as sp, shadow_runner as sr
+
+    account, _, _, _, _, step = portfolio_env
+    view = sp.get_shadow_portfolio_view(account)
+    sp.update_shadow_portfolio(account, enabled=True, selected_version_ids=list(view["experiments"].values()),
+                               expected_revision=view["portfolio"]["revision"])
+    monkeypatch.setattr(sr, "resolve_strategy_model", lambda _: {
+        "model": "deepseek-v4.1-flash", "base_url": "https://example.test", "api_key": "test",
+        "thinking_timeout": configured,
+    })
+    with patch.object(llm_manager, "execute_llm_request", return_value=(
+        '{"decisions":{"BTC-USDT-SWAP":{"action":"WAIT"}}}', "",
+        {"prompt_tokens": 15000, "completion_tokens": 15684, "cost_usd": "0.003"}, 217042,
+    )) as request:
+        step(None)
+    assert request.call_count == 2
+    for call in request.call_args_list:
+        assert call.kwargs["timeout"] == call.kwargs["total_timeout"] == expected
+        assert call.kwargs["allow_fallback"] is False
+        assert 15684 <= call.kwargs["replay_output_limit"] <= 24576
+        assert sr.SHADOW_STEP_TIMEOUT > 2 * expected
+    report = sp.get_shadow_portfolio_view(account)
+    assert report["portfolio"]["daily_cost_spent_usd"] == 0.006
+    for arm in report["arms"]:
+        assert arm["successful"] == 1
+        assert arm["token_usage"]["committed_tokens"] == 30684
+
+
+@pytest.mark.parametrize("content", ['{"decisions":', '{"decisions":{"BTC-USDT-SWAP":{"action":"WAIT"}}}'])
+def test_shadow_truncation_is_charged_but_never_compared(portfolio_env, monkeypatch, content):
+    from astra_backend import llm_manager, shadow_portfolio as sp, shadow_runner as sr
+
+    account, _, version, _, _, step = portfolio_env
+    sp.update_shadow_portfolio(account, enabled=True, selected_version_ids=[version], max_total_tokens_per_arm=30000)
+    monkeypatch.setattr(sr, "resolve_strategy_model", lambda _: {
+        "model": "deepseek-v4.1-flash", "base_url": "https://example.test", "api_key": "test",
+    })
+    with patch.object(llm_manager, "execute_llm_request", return_value=(
+        content, "", {"prompt_tokens": 100, "completion_tokens": 50, "cost_usd": "0.01", "truncated": True}, 4500,
+    )) as request:
+        step(None)
+    assert 0 < request.call_args.kwargs["replay_output_limit"] < 24576
+    report = sp.get_shadow_portfolio_view(account)
+    assert report["portfolio"]["daily_cost_spent_usd"] == 0.01
+    arm = report["arms"][0]
+    assert arm["last_error"] == "truncated"
+    assert arm["successful"] == 0
+    assert not arm.get("compared_actions")
+
+
+def test_snapshot_coverage_requires_latest_closed_valid_range(portfolio_env):
+    from astra_backend import shadow_portfolio as sp, shadow_runner as sr
+
+    account, _, version, _, _, _ = portfolio_env
+    sp.update_shadow_portfolio(account, enabled=True, selected_version_ids=[version])
+    interval = 900_000
+    ts = 2_000_000 * interval
+    bar = [ts, 100, 105, 95, 101, 10]
+    samples = [
+        [bar],
+        [[ts - interval, *bar[1:]]],
+        [[ts + interval, *bar[1:]]],
+        [[*bar, 0, 0, "0"]],
+        [[ts, 100, 98, 95, 101, 10]],
+        [],
+    ]
+    for i, bars in enumerate(samples):
+        sr.step_shadow_for_account(
+            account, as_of_ms=ts + interval + i * 1000,
+            all_factors=[{"instId": "BTC-USDT-SWAP", "price": 102, "range_bars_15m": bars}],
+            llm_call_fn=lambda **_: {"decisions": {}},
+        )
+        assert sp.get_shadow_portfolio_view(account)["arms"][0]["price_only"] == i
+
+
 def test_quote_experiments_do_not_share_cached_decisions(portfolio_env, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from astra_backend import shadow_portfolio as sp, shadow_runner
