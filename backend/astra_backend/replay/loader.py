@@ -12,7 +12,7 @@ from typing import Any, Callable, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from astra_backend.exchanges.base import canonical_base
-from astra_backend.llm.capabilities import estimate_spend_usd_decimal
+from astra_backend.llm.capabilities import _detect_capabilities, estimate_spend_usd_decimal
 from astra_backend.sandbox.data_warehouse import MarketReplayWarehouse
 
 _logger = logging.getLogger(__name__)
@@ -20,6 +20,7 @@ _logger = logging.getLogger(__name__)
 BAR_MS = 15 * 60_000
 FOUR_HOURS_MS = 16 * BAR_MS
 CACHE_KEY_VERSION = 4
+SHADOW_MAX_REQUEST_SECONDS = 300
 
 _SPEC_OVERRIDE_KEYS = (
     "ctVal", "ct_val", "lotSz", "stepSz", "step_size",
@@ -186,7 +187,10 @@ def _model_decisions(
     cost_limit = Decimal(str(max_cost_usd))
     # Conservative input allowance includes message framing and schema.
     prompt_bound = len(context.encode()) + len(json.dumps(req_fmt).encode()) + 128
-    output_limit = min(8192, max_total_tokens - used_tok - prompt_bound)
+    # Shadow reasoning and the final plan share the provider's completion cap.
+    # Reserve the full allowance before dispatch, even if the model times out.
+    output_cap = 24_576 if reserve_cost and "reasoning" in _detect_capabilities(model) else 8192
+    output_limit = min(output_cap, max_total_tokens - used_tok - prompt_bound)
     reserved, known = estimate_spend_usd_decimal(model, prompt_bound, max(0, output_limit), 0)
     if (max_llm_calls is not None and used_calls >= max_llm_calls
             or output_limit <= 0 or used_cost >= cost_limit or used_cost + reserved > cost_limit
@@ -235,17 +239,26 @@ def _model_decisions(
                 response, _ = repair_json_object(content=content_str)
         latency = int((unix_time() - t0) * 1000)
     else:
+        timeout = 60
+        if reserve_cost:
+            configured = _sf(runtime.get("thinking_timeout"), 120)
+            timeout = min(SHADOW_MAX_REQUEST_SECONDS, configured if configured > 0 else 120)
         content_str, _, exec_usage, latency = execute_llm_request(
             messages, model=model, base_url=runtime["base_url"], api_key=runtime["api_key"],
             api_format=runtime.get("api_format"), reasoning_effort=runtime.get("reasoning_effort"),
-            temperature=0, response_format=req_fmt, timeout=40 if reserve_cost else 60, allow_fallback=False,
+            temperature=0, response_format=req_fmt, timeout=timeout, allow_fallback=False,
+            total_timeout=timeout if reserve_cost else None,
             replay_output_limit=output_limit,
         )
         usage_info = _extract_provider_usage(exec_usage)
-        try:
-            response = json.loads(content_str)
-        except ValueError:
-            response, _ = repair_json_object(content=content_str)
+        if reserve_cost and usage_info.get("truncated"):
+            # Settle reported usage without trying to repair a partial trading plan.
+            response = {}
+        else:
+            try:
+                response = json.loads(content_str)
+            except ValueError:
+                response, _ = repair_json_object(content=content_str)
 
     if not isinstance(response, dict):
         raise ValueError("Model response is not a JSON object")

@@ -983,7 +983,7 @@ export const enAdminStrategy = {
   fillSizePrice: 'Size × price',
   netPnl: 'Net PnL (USDT)',
   runReason: 'Reason',
-  shadowError: { timeout: 'Model timeout', model_error: 'Model request failed', evaluation_error: 'Evaluation failed' },
+  shadowError: { truncated: 'Model response truncated. Excluded from comparison.', timeout: 'Model timeout', model_error: 'Model request failed', evaluation_error: 'Evaluation failed' },
   runPrimaryLabel: 'Active Primary Strategy',
   runPrimaryNone: 'No primary strategy active yet. Pick any suite below to set as primary.',
   runModeLive: 'LIVE',

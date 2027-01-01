@@ -161,6 +161,7 @@ function tradingLabel(code?: string | null) {
   return t(`admin.strategy.runActionLabel.${code.toUpperCase()}`, code);
 }
 function shadowErrorLabel(error: string) {
+  if (error === 'truncated') return t('admin.strategy.shadowError.truncated');
   if (error === 'timeout') return t('admin.strategy.shadowError.timeout');
   if (error === 'model_error') return t('admin.strategy.shadowError.model_error');
   return t('admin.strategy.shadowError.evaluation_error');

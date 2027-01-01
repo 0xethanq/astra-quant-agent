@@ -193,7 +193,7 @@ def _evaluate_shadow_decisions(
         usage_tracker.pop("last_call", None)
         usage_tracker.pop("last_error", None)
         try:
-            return _model_decisions(
+            plan = _model_decisions(
                 [{"role": "system", "content": sys_prompt}, {"role": "user", "content": json.dumps(user_obj, ensure_ascii=False)}],
                 runtime,
                 warehouse,
@@ -217,6 +217,12 @@ def _evaluate_shadow_decisions(
                 max_total_tokens=max_total_tokens,
                 max_cost_usd=max_cost_usd,
             )
+            last_call = usage_tracker.get("last_call") or {}
+            if last_call.get("truncated"):
+                usage_tracker["last_error"] = "truncated"
+                last_call["source"] = "fail_closed_error"
+                return {}
+            return plan
         except Exception as exc:
             _logger.warning("[ShadowAI] decision call failed closed: %s", type(exc).__name__)
             pending = usage_tracker.pop("pending_estimate", None)

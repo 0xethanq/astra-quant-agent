@@ -983,7 +983,7 @@ export const zhAdminStrategy = {
   fillSizePrice: '数量 × 价格',
   netPnl: '净盈亏 (USDT)',
   runReason: '原因',
-  shadowError: { timeout: '模型超时', model_error: '模型请求失败', evaluation_error: '策略评估失败' },
+  shadowError: { truncated: '模型回复被截断，本轮未纳入对比', timeout: '模型超时', model_error: '模型请求失败', evaluation_error: '策略评估失败' },
   runPrimaryLabel: '当前主跑策略',
   runPrimaryNone: '尚未设置主跑策略，请在下方列表选择一套设为当前主跑。',
   runModeLive: '实盘',
