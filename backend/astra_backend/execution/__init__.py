@@ -18,6 +18,7 @@
 | `portfolio_risk.py` | 组合联合风险、盯市日内净盈亏与资金费率保本线 | 无（纯函数） |
 | `exit_kernel.py` | Live 与 Sandbox Replay 共用的确定性离场、TP1 保本、时间止损/衰减、4H 吊灯与 AI PM 护栏内核 | 无（纯函数） |
 | `profit_guard.py` | 托管仓位标记价格峰值、停滞与单向利润保护 | 纯计算 |
+| `limit_expiry.py` | 到期限价入场单归属校验、撤单及回执复核 | 账户、交易所和订单追踪库 |
 | `smart_amend.py` | 可控挂单追价改单（`amend_order`）与 L2 盘口深度流动性冲击门禁 | 无（纯函数） |
 """
 from __future__ import annotations

@@ -140,6 +140,18 @@ def finalize_accepted_order(
             else {}
         ),
     }
+    plan.pop("limit_ttl_ms", None)
+    plan.pop("venue_client_order_id", None)
+    if ord_type in {"limit", "post_only"}:
+        from scripts import risk_constants as rc
+        if rc.LIMIT_ORDER_TTL_MINUTES > 0:
+            ttl_ms = rc.LIMIT_ORDER_TTL_MINUTES * 60_000
+            plan["limit_ttl_ms"] = ttl_ms
+            # A venue may prepend a broker tag. Pin the acknowledged ID separately
+            # so the local trace stays keyed by the original idempotency key.
+            reported = str(first_row.get("clOrdId") or "")
+            if cl_ord_id and reported.startswith("x-") and reported.endswith(f"-{cl_ord_id}"):
+                plan["venue_client_order_id"] = reported
     if want_lever > 0:
         plan.setdefault("leverage", want_lever)
     if isinstance(ctx.get("signal_snapshot"), dict):

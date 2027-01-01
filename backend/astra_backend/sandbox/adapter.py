@@ -271,6 +271,7 @@ class SandboxExchangeAdapter(_SandboxMarketMixin, _SandboxExecutionMixin, BaseEx
             "is_chop": kwargs.get("is_chop"),
             "playbook": kwargs.get("playbook"),
             "decision_id": kwargs.get("decision_id"),
+            "strict_limit_fill": bool(kwargs.get("strict_limit_fill")),
             "exit_policy": kwargs.get("exit_policy"),
             "auto_tp1": kwargs.get("auto_tp1", False),
         }

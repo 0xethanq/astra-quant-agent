@@ -71,7 +71,9 @@ class ArchivedPlanSimulator:
         limit_ttl_ms: int = 60 * MINUTE_MS,
         time_stop_ms: int = 8 * 60 * MINUTE_MS,
         drift_atr_mult: Decimal = Decimal("0.8"),
+        tick_sizes: dict[str, Decimal] | None = None,
     ) -> None:
+        self.tick_sizes = tick_sizes or {}
         self.cost_model = cost_model
         self.initial_equity = initial_equity
         self.risk_ratio = risk_ratio
@@ -499,6 +501,20 @@ class ArchivedPlanSimulator:
                     confidence=conf, atr=atr, forbid_pullback_ioc=st.spec.forbid_pullback_ioc,
                     breadth_opposed=(ev.group in ("both", "breadth")),
                 )
+                if (st.spec.passive_distance and style == "pullback_limit"
+                        and decision.get("playbook") == "trend_continuation"):
+                    from astra_backend.shadow_experiments import passive_quote
+
+                    adjusted = passive_quote(
+                        entry_px, row.get("price"), row.get("bidPx"), row.get("askPx"),
+                        self.tick_sizes.get(symbol) or row.get("tickSz"), stop_px, tp_px,
+                        long=side == "long", half=st.spec.passive_distance == "half",
+                    )
+                    if adjusted is None or (adjusted >= market_px if side == "long" else adjusted <= market_px):
+                        st.counts["passive_quote_rejected"] += 1
+                        continue
+                    entry_px = adjusted
+                    ord_type, e_demoted, route_reason = "limit", False, "passive"
                 st.counts[f"route_{route_reason}"] += 1
                 if ord_type == "reject":
                     st.order_events.append({
@@ -572,6 +588,7 @@ class ArchivedPlanSimulator:
                     "adverse_conflict_first": st.spec.adverse_conflict_first,
                     "slippage_mult": st.spec.slippage_mult,
                     "delay_minutes": st.spec.delay_minutes,
+                    "passive_distance": st.spec.passive_distance,
                 },
                 "initial_equity": st.initial_equity,
                 "final_equity": eq_final,
@@ -608,6 +625,8 @@ def run_site_simulation(
     initial_equity: Decimal | None = None,
     arms: tuple[ArmSpec, ...] = DEFAULT_ARMS,
     include_stress: bool = False,
+    tick_sizes: dict[str, Decimal] | None = None,
+    limit_ttl_ms: int = 60 * MINUTE_MS,
 ) -> dict[str, Any]:
     """Load read-only archive data, calibrate site costs, and simulate arms."""
     market_data = load_simulation_market_data(root, venue, start, end, bar="1m")
@@ -631,5 +650,23 @@ def run_site_simulation(
                             strict_limit_fill=False),
                 ))
 
-    sim = ArchivedPlanSimulator(market_data=market_data, cost_model=cost_model, initial_equity=eq)
+    sim = ArchivedPlanSimulator(market_data=market_data, cost_model=cost_model, initial_equity=eq,
+                                tick_sizes=tick_sizes, limit_ttl_ms=limit_ttl_ms)
     return sim.run(root, venue, start, end, arms=tuple(run_arms))
+
+
+def run_passive_comparison(
+    root: Path, venue: str, start: int, end: int, *,
+    tick_sizes: dict[str, Decimal], limit_ttl_ms: int,
+) -> dict[str, Any]:
+    """Replay local plans twice with G2 and a shared, explicit passive order lifetime."""
+    if start >= end or type(limit_ttl_ms) is not int or limit_ttl_ms <= 0:
+        raise ValueError("Invalid replay window or order lifetime")
+    if not tick_sizes or any(not isinstance(tick, Decimal) or not tick.is_finite() or tick <= 0
+                             for tick in tick_sizes.values()):
+        raise ValueError("Positive Decimal tick sizes required")
+    return run_site_simulation(
+        root, venue, start, end, tick_sizes=tick_sizes, limit_ttl_ms=limit_ttl_ms,
+        arms=tuple(ArmSpec(name=mode, direction_pause=True, passive_distance=mode)
+                   for mode in ("original", "half")),
+    )

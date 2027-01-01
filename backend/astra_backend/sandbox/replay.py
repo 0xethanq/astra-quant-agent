@@ -196,6 +196,7 @@ def dispatch_sandbox_signals(
             is_chop=sig.get("is_chop"),
             playbook=sig.get("playbook"),
             decision_id=sig.get("decision_id"),
+            strict_limit_fill=bool(sig.get("strict_limit_fill")),
             exit_policy=sig.get("exit_policy"),
             auto_tp1=bool(sig.get("auto_tp1", False)),
         )

@@ -117,20 +117,19 @@ def archive_snapshot_and_shadow_eval(
                     fh.write(json.dumps(row, ensure_ascii=False) + "\n")
                     summary["shadow_logged"] += 1
         try:
-            from astra_backend.shadow_runner import step_shadow_for_account
+            from astra_backend.shadow_worker import enqueue_snapshot
             from astra_backend.strategy_workbench import account_key
-            from scripts.trader.sizing import resolve_account_equity_usdt
+            from scripts import okx_rest
 
-            _live_eq = resolve_account_equity_usdt(0.0, all_factors=factors_list)
-            shadow_step = step_shadow_for_account(
+            balance = okx_rest.last_balance_equity() or {}
+            _live_eq = balance.get("total_eq") or balance.get("usdt_eq")
+            summary["shadow_queued"] = enqueue_snapshot(
                 account_key(),
                 all_factors=factors_list,
                 live_brain_cache=cache,
-                live_equity_usdt=_live_eq if _live_eq > 0 else None,
+                live_equity_usdt=_live_eq,
                 as_of_ms=ts_ms,
             )
-            if shadow_step is not None:
-                summary["shadow_runner"] = shadow_step
         except Exception as shadow_exc:
             _out_log.warning("[ShadowRunner] fail-soft skip: %s", shadow_exc)
         try:

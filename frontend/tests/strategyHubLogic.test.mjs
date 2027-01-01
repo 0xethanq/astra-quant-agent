@@ -104,3 +104,31 @@ test('changing a suite clears opt-in risk and council choices before the next in
   assert.equal(importEmbeddedCouncil.value, false);
   stop();
 });
+
+test('changing an import option keeps the form mounted and requires successful reinspection', async () => {
+  const { computed, ref } = await import('vue');
+  const { runInNewContext } = await import('node:vm');
+  const { stripTypeScriptTypes } = await import('node:module');
+  const src = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyPackageImportModal.vue'), 'utf8');
+  const guard = src.slice(src.indexOf('const canImport'), src.indexOf('watch(() => report.value'));
+  const inspect = src.slice(src.indexOf('async function inspect()'), src.indexOf('function warningText'));
+  const report = ref({ ok: true });
+  const initial = report.value;
+  const { promise, reject } = Promise.withResolvers();
+  const form = runInNewContext(stripTypeScriptTypes(
+    'let inspectionId = 0; ' + guard + inspect + '; ({ inspect, canImport })',
+  ), {
+    computed, report, inspecting: ref(false), importing: ref(false), props: { isSuperadmin: true },
+    parseError: ref(''), rawText: ref('{}'), parsePackageJsonText: () => ({ ok: true, data: {} }),
+    api: () => promise, currentOptions: () => ({}),
+  });
+  assert.equal(form.canImport.value, true);
+  const pending = form.inspect();
+  assert.equal(report.value, initial);
+  assert.equal(form.canImport.value, false);
+  reject(new Error('offline'));
+  await pending;
+  assert.equal(form.canImport.value, false);
+  assert.ok(src.indexOf('class="hub-options"') < src.indexOf('class="hub-risk-box"'));
+  assert.match(src, /<details :open="!report" class="hub-source">/);
+});

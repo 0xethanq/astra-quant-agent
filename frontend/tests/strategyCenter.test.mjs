@@ -19,6 +19,8 @@ function walkVue(dir, out = []) {
 
 const STRATEGY_FILES = [
   'views/admin/StrategyCenterPage.vue',
+  'views/admin/strategy/StrategyRunTab.vue',
+  'views/admin/strategy/SwitchPrimaryModal.vue',
   'views/admin/strategy/StrategyFactorsTab.vue',
   'views/admin/strategy/StrategyPlazaTab.vue',
   'views/admin/strategy/StrategyRiskTab.vue',
@@ -35,7 +37,7 @@ function stripComments(text) {
     .replace(/(?<!:)\/\/[^\n]*/g, '');
 }
 
-test('router 与 nav 已注册 /admin/strategy 及 5 个任务视图与历史兼容路径', () => {
+test('router 与 nav 已注册 /admin/strategy 及 4 个任务视图与历史兼容路径', () => {
   const router = readFileSync(path.join(SRC, 'router', 'admin.ts'), 'utf8');
   const nav = readFileSync(path.join(SRC, 'config', 'nav.ts'), 'utf8');
   assert.match(router, /path:\s*['"]strategy['"]/);
@@ -46,12 +48,39 @@ test('router 与 nav 已注册 /admin/strategy 及 5 个任务视图与历史兼
   assert.match(nav, /path:\s*['"]\/admin\/strategy['"]/);
 
   const page = readFileSync(path.join(SRC, 'views/admin/StrategyCenterPage.vue'), 'utf8');
-  for (const tab of ['overview', 'suites', 'research', 'publish', 'settings', 'factors', 'risk', 'council', 'prompt', 'evolution', 'schedule']) {
+  for (const tab of ['overview', 'suites', 'research', 'settings', 'factors', 'risk', 'council', 'prompt', 'evolution', 'schedule']) {
     assert.ok(page.includes(`'${tab}'`), `StrategyCenterPage 缺少 ${tab} tab 定义`);
+  }
+  assert.match(page, /StrategyRunTab/, 'StrategyCenterPage 必须渲染 StrategyRunTab');
+  assert.match(page, /publish:\s*\{\s*view:\s*'overview'/, 'StrategyCenterPage 必须保留 /publish 兼容映射');
+
+  const runTab = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyRunTab.vue'), 'utf8');
+  assert.match(runTab, /\/shadow\/portfolio\/toggle/, 'StrategyRunTab 缺少影子总开关调用');
+  assert.match(runTab, /\/shadow\/portfolio/, 'StrategyRunTab 缺少多选影子组合同步');
+  assert.match(runTab, /SwitchPrimaryModal/, 'StrategyRunTab 缺少主跑切换弹窗');
+  assert.match(runTab, /\/starters\/install/, 'StrategyRunTab 缺少内置套件一键导入');
+});
+
+test('两个预设导入入口都绑定当前账户，多选保存绑定读取时的修订号', () => {
+  for (const component of ['StrategyPlazaTab', 'StrategyRunTab']) {
+    const src = readFileSync(path.join(SRC, 'views/admin/strategy', component + '.vue'), 'utf8');
+    const body = src.split('/strategy-hub/starters/install')[1].split('}),')[0];
+    assert.match(body, /account_scope:\s*(props\.state\?\.strategy_workbench|wb\.value)\?\.account_scope/);
+    assert.match(body, /enable_shadow: enableShadow/);
+    assert.match(body, /apply_advisory_risk: false/);
+    if (component === 'StrategyPlazaTab') {
+      assert.match(src, /inventory\.value = await api<WorkbenchPayload>/);
+      assert.match(src, /defineExpose\(\{ loadInventory \}\)/);
+      assert.match(src, /package_ids: \[pid\]/);
+      assert.doesNotMatch(src, /strategy_workbench\?\.versions/);
+    }
+    if (component === 'StrategyRunTab') {
+      assert.match(src, /selected_version_ids: nextIds,\s*expected_revision: portfolio\.value\?\.revision \?\? 0/);
+    }
   }
 });
 
-test('StrategyCenterPage 与 5 个子标签均通过 useApi 访问后端且无硬编码中文', () => {
+test('StrategyCenterPage 与子标签均通过 useApi 访问后端且无硬编码中文', () => {
   const cjk = /[\u4e00-\u9fff]/;
   for (const rel of STRATEGY_FILES) {
     const raw = readFileSync(path.join(SRC, rel), 'utf8');

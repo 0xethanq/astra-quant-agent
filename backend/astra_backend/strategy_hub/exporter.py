@@ -421,6 +421,7 @@ def _starter_packages() -> list[dict[str, Any]]:
 
 def client_capabilities_payload() -> dict[str, Any]:
     """Return runtime capability manifest for Strategy Hub inspection & UI."""
+    from astra_backend.strategy_hub.starters import range_experiment
     from astra_backend.strategy_hub.schema import SUPPORTED_FEATURES, SUPPORTED_KINDS
 
     edition = get_edition()
@@ -432,6 +433,7 @@ def client_capabilities_payload() -> dict[str, Any]:
         "display_name": edition.display_name,
         "examples": _research_examples(),
         "starter_packages": _starter_packages(),
+        "experimental_starters": [range_experiment(_finalize_package)],
         "supported_kinds": list(SUPPORTED_KINDS),
         "supported_features": list(SUPPORTED_FEATURES),
         "supported_playbooks": [],

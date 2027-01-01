@@ -148,7 +148,7 @@ def test_task03_duplicate_import_detection_opt_in_reuse_and_toctou_guard(tmp_pat
     monkeypatch.setattr(instrument_pool, "load_instruments", lambda: [{"instId": symbol}])
     monkeypatch.setattr(wb, "account_key", lambda: account)
 
-    pkg, = _starter_packages()
+    pkg = _starter_packages()[0]
 
     # First inspect: no duplicate exists yet
     insp1 = inspect_package(pkg)

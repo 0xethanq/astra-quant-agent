@@ -274,7 +274,7 @@ def test_shadow_runner_pure_ai_arm_opens_position_and_records_divergence(tmp_pat
                 "fundingRate": 0.0001,
             }
         ],
-        live_brain_cache={"BTC-USDT-SWAP": {"decision": {"action": "WAIT"}}},
+        live_brain_cache={"BTC-USDT-SWAP": {"decision": {"action": "WAIT", "summary_reason": "pending"}}},
         live_equity_usdt=10_000.0,
         as_of_ms=1_780_000_000_000,
         state_dir=state_dir,
@@ -285,6 +285,8 @@ def test_shadow_runner_pure_ai_arm_opens_position_and_records_divergence(tmp_pat
     assert len(llm_calls) == 1
     assert "BTC-USDT-SWAP" in report["diverged_symbols"]
     full_rep = get_shadow_report(acct, state_dir=state_dir)
+    assert full_rep["recent_divergences"][-1]["reason"] == "trend intact"
+    assert full_rep["recent_divergences"][-1]["live_reason"] == "pending"
     assert len(full_rep["open_positions"]) == 1
     assert full_rep["open_positions"][0]["side"] == "long"
 

@@ -56,8 +56,10 @@ class RootReadmeSyncTest(unittest.TestCase):
 
         guide = (BACKEND_ROOT / "docs/STRATEGY_STARTERS.md").read_text(encoding="utf-8")
         zh, en = guide.split("## English guide")
-        packages = client_capabilities_payload()["starter_packages"]
-        self.assertTrue(packages)
+        caps = client_capabilities_payload()
+        packages = caps["starter_packages"] + caps["experimental_starters"]
+        self.assertTrue(caps["starter_packages"])
+        self.assertTrue(caps["experimental_starters"])
         for package in packages:
             package_id = package["package_id"]
             with self.subTest(package=package_id):
@@ -69,10 +71,22 @@ class RootReadmeSyncTest(unittest.TestCase):
                     self.assertEqual(len(rows), 1)
                     self.assertIn(expected, [cell.strip() for cell in rows[0].split("|")])
 
+    def test_shadow_limit_matches_runner_in_both_readmes(self):
+        self._require_primary_root_readmes()
+        from astra_backend.shadow_runner import MAX_CONCURRENT_SHADOW_ARMS
+
+        for path, pattern in (
+            (README_EN, r"up to (\d+) shadow strategies"),
+            (README_ZH, r"最多\s*(\d+)\s*套影子"),
+        ):
+            with self.subTest(path=path.name):
+                limits = re.findall(pattern, path.read_text(encoding="utf-8"))
+                self.assertEqual(set(limits), {str(MAX_CONCURRENT_SHADOW_ARMS)})
+
     def test_strategy_center_tab_count_matches_frontend(self):
         self._require_primary_root_readmes()
         actual_views = _strategy_tab_count()
-        self.assertEqual(actual_views, 5)
+        self.assertEqual(actual_views, 4)
 
         en_text = README_EN.read_text(encoding="utf-8")
         en_tabs = {int(m) for m in re.findall(r"\b(\d+)-[Vv]iew\s+(?:\*\*)?Strategy Center", en_text)}

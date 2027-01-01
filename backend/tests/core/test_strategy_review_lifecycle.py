@@ -32,7 +32,7 @@ def test_upgrade_review_and_restore_simulated_strategy(tmp_path, monkeypatch):
     monkeypatch.setattr(wb, "resolve_strategy_model", lambda _: {"model": "mock-ai"})
 
     # Compare the same AI instructions under local and suggested risk limits.
-    starter, = client_capabilities_payload()["starter_packages"]
+    starter = client_capabilities_payload()["starter_packages"][0]
     suggested = ImportOptions(apply_advisory_risk=True)
     assert inspect_package(starter)["ok"]
     assert inspect_package(starter, suggested)["ok"]

@@ -46,11 +46,12 @@ def test_pure_ai_single_engine_draft_and_permissive_archive_read():
 
 def test_starter_packages_are_pure_ai_only():
     starters = _starter_packages()
-    starter, = starters
-    assert starter["package_id"] == "astra-official/ai-volatility-squeeze"
-    assert starter["payload"]["mode"] == ONLINE_STRATEGY_MODE
-    assert starter["compatibility"]["requires_llm"] is True
-    assert starter["compatibility"]["min_client_version"] == "2.0.0"
+    assert len(starters) == 3
+    for starter in starters:
+        assert starter["payload"]["mode"] == ONLINE_STRATEGY_MODE
+        assert starter["compatibility"]["requires_llm"] is True
+        assert starter["compatibility"]["min_client_version"] == "2.0.0"
+    assert starters[0]["package_id"] == "astra-official/ai-volatility-squeeze"
 
 
 def test_compute_pure_ai_attribution_comparative_and_cutoff():

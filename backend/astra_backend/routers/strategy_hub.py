@@ -93,6 +93,16 @@ class RemotePackageUrlRequest(BaseModel):
     options: ImportOptions | None = None
 
 
+class StarterInstallRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int | None = Field(default=None, ge=0)
+    package_ids: list[str] | None = Field(default=None, max_length=12)
+    apply_advisory_risk: bool = False
+    enable_shadow: bool = False
+    account_scope: str | None = None
+
+
 @router.get("/capabilities")
 def strategy_hub_capabilities(
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
@@ -186,6 +196,78 @@ def strategy_hub_inspect(
     refresh_settings()
     require_admin_header(x_astra_admin_token, x_astra_session)
     return inspect_package(payload.package, payload.options)
+
+
+@router.post("/starters/install", status_code=201)
+def strategy_hub_install_starters(
+    payload: StarterInstallRequest,
+    x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
+) -> dict[str, Any]:
+    refresh_settings()
+    actor = require_superadmin(x_astra_session)
+    actor_name = str(actor.get("username") or "admin") if isinstance(actor, dict) else "admin"
+    from astra_backend.strategy_workbench import account_key
+    account = account_key()
+    if payload.enable_shadow and payload.account_scope != account:
+        raise HTTPException(status_code=409, detail="Account changed. Refresh before installing.")
+    caps = client_capabilities_payload()
+    starters = [p for p in (caps.get("starter_packages") or []) if isinstance(p, dict) and p.get("kind") == "strategy"]
+    wanted = set(payload.package_ids or [])
+    if wanted:
+        starters.extend(caps.get("experimental_starters") or [])
+    chosen = [p for p in starters if not wanted or str(p.get("package_id") or "") in wanted]
+    if not chosen:
+        raise HTTPException(status_code=404, detail="No matching starter strategy packages found")
+
+    opts = ImportOptions(
+        apply_advisory_risk=bool(payload.apply_advisory_risk),
+        localize_symbols=True,
+        import_embedded_prompt=True,
+        import_embedded_council=False,
+        reuse_existing=True,
+    )
+    installed: list[dict[str, Any]] = []
+    for pkg in chosen:
+        try:
+            res = import_package(pkg, opts, actor=actor_name, origin="file")
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        installed.append({
+            "package_id": pkg.get("package_id"),
+            "version_id": res.get("imported_id"),
+            "reused_existing": bool(res.get("reused_existing")),
+            "name": (res.get("version") or {}).get("name") or (pkg.get("metadata") or {}).get("name"),
+        })
+
+    shadow_view = None
+    if payload.enable_shadow and installed:
+        from astra_backend.shadow_portfolio import enable_installed_shadows
+        from astra_backend.strategy_workbench import StrategyChanged
+
+        if account != account_key():
+            raise HTTPException(status_code=409, detail="Account changed during import.")
+        try:
+            shadow_view = enable_installed_shadows(
+                account, [row["version_id"] for row in installed], actor=actor_name,
+                expected_revision=payload.expected_revision,
+            )
+        except StrategyChanged as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    audit_record(
+        "strategy_hub.starters.install",
+        "success",
+        {
+            "actor": actor_name,
+            "installed_ids": [r["version_id"] for r in installed],
+            "enable_shadow": bool(payload.enable_shadow),
+        },
+    )
+    return {
+        "ok": True,
+        "installed": installed,
+        "shadow_portfolio": shadow_view,
+    }
 
 
 @router.post("/import", status_code=201)

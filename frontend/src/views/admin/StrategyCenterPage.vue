@@ -12,11 +12,8 @@ import { useI18n } from '../../composables/useI18n';
 import { useToast } from '../../composables/useToast';
 import { editionState } from '../../config/edition';
 import { useAuthStore } from '../../stores/auth';
-import SharedSignalHubCard from '../../components/admin/SharedSignalHubCard.vue';
-import { buildAskAgentVersionQuery } from './strategy/workbenchLogic';
 import { extractSafeImportUrl, type StrategyRules } from './strategy/strategyHubLogic';
 
-const ReportPanel = defineAsyncComponent(() => import('./insights/ReportPanel.vue'));
 const StrategyRiskTab = defineAsyncComponent(() => import('./strategy/StrategyRiskTab.vue'));
 const StrategyCouncilTab = defineAsyncComponent(() => import('./strategy/StrategyCouncilTab.vue'));
 const StrategyPromptTab = defineAsyncComponent(() => import('./strategy/StrategyPromptTab.vue'));
@@ -25,22 +22,24 @@ const StrategyScheduleTab = defineAsyncComponent(() => import('./strategy/Strate
 const StrategyWorkbenchTab = defineAsyncComponent(() => import('./strategy/StrategyWorkbenchTab.vue'));
 const StrategyFactorsTab = defineAsyncComponent(() => import('./strategy/StrategyFactorsTab.vue'));
 const StrategyPlazaTab = defineAsyncComponent(() => import('./strategy/StrategyPlazaTab.vue'));
+const StrategyRunTab = defineAsyncComponent(() => import('./strategy/StrategyRunTab.vue'));
 const StrategyPackageImportModal = defineAsyncComponent(() => import('./strategy/StrategyPackageImportModal.vue'));
 const StrategyHubCatalogDrawer = defineAsyncComponent(() => import('./strategy/StrategyHubCatalogDrawer.vue'));
 
-type PrimaryView = 'overview' | 'suites' | 'research' | 'publish' | 'settings';
+type PrimaryView = 'overview' | 'suites' | 'research' | 'settings';
 type SettingsSubTab = 'risk' | 'prompt' | 'council' | 'evolution' | 'schedule' | 'factors';
 
-const VALID_VIEWS: PrimaryView[] = ['overview', 'suites', 'research', 'publish', 'settings'];
+const VALID_VIEWS: PrimaryView[] = ['overview', 'suites', 'research', 'settings'];
 const VALID_SUBTABS: SettingsSubTab[] = ['risk', 'prompt', 'council', 'evolution', 'schedule', 'factors'];
 
-const LEGACY_TAB_MAP: Record<string, { view: PrimaryView; sub?: SettingsSubTab }> = {
+const LEGACY_TAB_MAP: Record<string, { view: PrimaryView; sub?: SettingsSubTab; openHistory?: boolean }> = {
   workbench: { view: 'overview' },
+  run: { view: 'overview' },
   overview: { view: 'overview' },
   plaza: { view: 'suites' },
   suites: { view: 'suites' },
   research: { view: 'research' },
-  publish: { view: 'publish' },
+  publish: { view: 'overview', openHistory: true },
   settings: { view: 'settings', sub: 'risk' },
   risk: { view: 'settings', sub: 'risk' },
   prompt: { view: 'settings', sub: 'prompt' },
@@ -73,28 +72,19 @@ watch(importModalOpen, (open) => { if (open) importModalMounted.value = true; })
 watch(catalogDrawerOpen, (open) => { if (open) catalogDrawerMounted.value = true; });
 const hubRefreshTick = ref(0);
 const importedVersion = ref('');
+const openHistoryOnMount = ref(false);
 const pendingDraftRules = ref<StrategyRules | null>(null);
 
 const communityHubHref = computed(() =>
   editionState.strict_promo_mode ? '' : String(editionState.community_url || '').trim(),
 );
-const swState = computed<Record<string, any>>(() => state.value?.strategy_workbench || {});
-const swActiveStrategy = computed<Record<string, any> | null>(() => swState.value?.active_strategy || null);
-const swOverridesCount = computed(() => Object.keys(swState.value?.account_risk_overrides || {}).length);
-const askActiveAgentTo = computed(() => {
-  const vid = String(swState.value?.active_version || '').trim();
-  if (vid) return { path: '/admin/agent', query: buildAskAgentVersionQuery({ id: vid }) };
-  return {
-    path: '/admin/agent',
-    query: { label: t('admin.strategy.activeBannerAskAgent'), prompt: t('admin.agent.summaryAskWorkbenchPrompt') },
-  };
-});
+const plazaPanel = ref<{ loadInventory: () => Promise<void> } | null>(null);
+const runPanel = ref<{ reload: () => Promise<void> } | null>(null);
 
 const primaryTabs = computed<{ key: PrimaryView; label: string }[]>(() => [
-  { key: 'overview', label: t('admin.strategy.viewOverview') },
+  { key: 'overview', label: t('admin.strategy.viewRun') },
   { key: 'suites', label: t('admin.strategy.viewSuites') },
   { key: 'research', label: t('admin.strategy.viewResearch') },
-  { key: 'publish', label: t('admin.strategy.viewPublish') },
   { key: 'settings', label: t('admin.strategy.viewSettings') },
 ]);
 
@@ -111,7 +101,6 @@ const VIEW_PATHS: Record<PrimaryView, string> = {
   overview: '/admin/strategy',
   suites: '/admin/strategy/suites',
   research: '/admin/strategy/research',
-  publish: '/admin/strategy/publish',
   settings: '/admin/strategy/risk',
 };
 
@@ -125,13 +114,6 @@ const SETTINGS_PATHS: Record<SettingsSubTab, string> = {
 };
 
 const isPaused = computed(() => Boolean(state.value?.trading_paused));
-
-const orderModeLabel = computed(() => {
-  const mode = String(state.value?.risk?.order_mode || 'limit').toLowerCase();
-  if (mode === 'market') return t('admin.strategy.riskOrderMarket');
-  if (mode === 'smart') return t('admin.strategy.riskOrderSmart');
-  return t('admin.strategy.riskOrderLimit');
-});
 
 function stripTabQuery() {
   const query = { ...route.query };
@@ -156,6 +138,7 @@ watch(
     const metaTab = String(route.meta?.tab || 'overview').toLowerCase();
     const mapped = LEGACY_TAB_MAP[metaTab] || { view: 'overview' as PrimaryView };
     activeView.value = VALID_VIEWS.includes(mapped.view) ? mapped.view : 'overview';
+    openHistoryOnMount.value = Boolean(mapped.openHistory);
     const metaSub = String(route.meta?.subTab || mapped.sub || '').toLowerCase() as SettingsSubTab;
     if (VALID_SUBTABS.includes(metaSub)) {
       activeSettingsSub.value = metaSub;
@@ -189,6 +172,12 @@ async function loadState() {
   } finally {
     loading.value = false;
   }
+}
+
+function refreshPage() {
+  void loadState();
+  void runPanel.value?.reload();
+  void plazaPanel.value?.loadInventory();
 }
 
 async function toggleGlobalPause(paused: boolean) {
@@ -245,7 +234,7 @@ watch(
 
 async function onPackageImported(result: { kind: string; imported_id: string }) {
   importedVersion.value = result.kind === 'strategy' ? result.imported_id : '';
-  if (importedVersion.value) activeView.value = 'publish';
+  if (importedVersion.value) activeView.value = 'overview';
   else if (result.kind === 'factor' || result.kind === 'factor_set') {
     activeView.value = 'settings';
     activeSettingsSub.value = 'factors';
@@ -254,6 +243,15 @@ async function onPackageImported(result: { kind: string; imported_id: string }) 
   importInitialJson.value = '';
   hubRefreshTick.value += 1;
   await loadState();
+}
+
+function onPlazaChanged(goRun = false, versionId = '') {
+  hubRefreshTick.value += 1;
+  if (goRun) {
+    importedVersion.value = versionId;
+    activeView.value = 'overview';
+  }
+  void loadState();
 }
 
 onMounted(loadState);
@@ -277,7 +275,7 @@ onMounted(loadState);
               @update:modelValue="(allow: boolean) => toggleGlobalPause(!allow)"
             />
           </div>
-          <button type="button" class="btn btn-quiet btn-sm st-shortcut" :title="t('admin.strategy.hubImportBtn')" :aria-label="t('admin.strategy.hubImportBtn')" @click="importInitialUrl = ''; importInitialJson = ''; importModalOpen = true">
+          <button v-if="activeView !== 'overview'" type="button" class="btn btn-quiet btn-sm st-shortcut" :title="t('admin.strategy.hubImportBtn')" :aria-label="t('admin.strategy.hubImportBtn')" @click="importInitialUrl = ''; importInitialJson = ''; importModalOpen = true">
             <Upload :size="14" aria-hidden="true" />
             <span>{{ t('admin.strategy.hubImportBtn') }}</span>
           </button>
@@ -290,7 +288,7 @@ onMounted(loadState);
             <Compass :size="14" aria-hidden="true" />
             <span>{{ t('admin.strategy.hubCatalogBtn') }}</span>
           </button>
-          <button type="button" class="btn btn-quiet btn-icon" :title="t('admin.strategy.refreshBtn')" :aria-label="t('admin.strategy.refreshBtn')" :disabled="loading" @click="loadState">
+          <button type="button" class="btn btn-quiet btn-icon" :title="t('admin.strategy.refreshBtn')" :aria-label="t('admin.strategy.refreshBtn')" :disabled="loading" @click="refreshPage">
             <RefreshCw :size="14" :class="{ 'animate-spin shrink-0': loading }" />
           </button>
         </div>
@@ -303,7 +301,7 @@ onMounted(loadState);
       <BaseTabs v-model="activeView" baseId="st" :label="t('admin.strategy.title')" :items="primaryTabs" />
     </div>
 
-    <!-- 1. Overview -->
+    <!-- 1. Strategy Run (Primary + Multi-Select Shadow Console) -->
     <div
       id="st-panel-overview"
       role="tabpanel"
@@ -312,72 +310,21 @@ onMounted(loadState);
       v-show="activeView === 'overview'"
       class="st-view-stack"
     >
-      <section v-if="state" class="card st-kpi-strip">
-        <div class="st-kpi-cell">
-          <span class="st-kpi-label">{{ t('admin.strategy.kpiEngineState') }}</span>
-          <strong class="st-kpi-value" :class="isPaused ? 'is-warn' : 'is-up'">
-            {{ isPaused ? t('admin.strategy.kpiEnginePaused') : t('admin.strategy.kpiEngineRunning') }}
-          </strong>
-        </div>
-        <div class="st-kpi-cell">
-          <span class="st-kpi-label">{{ t('admin.strategy.kpiOrderMode') }}</span>
-          <strong class="st-kpi-value">{{ orderModeLabel }}</strong>
-        </div>
-        <div class="st-kpi-cell">
-          <span class="st-kpi-label">{{ t('admin.strategy.kpiCouncil') }}</span>
-          <strong class="st-kpi-value">
-            {{ state.council?.enabled !== false ? t('admin.strategy.enabledBadge') : t('admin.strategy.disabledBadge') }}
-          </strong>
-        </div>
-        <div class="st-kpi-cell">
-          <span class="st-kpi-label">{{ t('admin.strategy.kpiEvolution') }}</span>
-          <strong class="st-kpi-value">
-            {{ state.evolution?.enabled !== false ? t('admin.strategy.enabledBadge') : t('admin.strategy.disabledBadge') }}
-          </strong>
-        </div>
-      </section>
-
-      <section v-if="state" class="card st-active-banner" :aria-label="t('admin.strategy.activeBannerTitle')">
-        <div class="st-banner-info">
-          <span class="st-kpi-label">{{ t('admin.strategy.activeBannerTitle') }}</span>
-          <div class="st-banner-title-row">
-            <strong class="st-kpi-value">
-              {{ swActiveStrategy?.name || t('admin.strategy.activeBannerDefault') }}
-            </strong>
-            <span v-if="swState.active_version" class="badge mono">{{ String(swState.active_version).slice(0, 8) }}</span>
-            <span v-if="swState.shadow_status === 'active'" class="badge badge-up mono">
-              {{ t('admin.strategy.activeBannerShadowActive', undefined, { id: String(swState.shadow_candidate_version_id || '').slice(0, 8) }) }}
-            </span>
-            <span v-if="swOverridesCount > 0" class="badge badge-warn mono">
-              {{ t('admin.strategy.activeBannerOverridesCount', undefined, { count: swOverridesCount }) }}
-            </span>
-          </div>
-        </div>
-        <div class="st-banner-actions">
-          <button type="button" class="btn btn-primary btn-sm" @click="activeView = 'research'">
-            {{ t('admin.strategy.viewResearch') }}
-          </button>
-          <button type="button" class="btn btn-ghost btn-sm" @click="activeView = 'publish'">
-            {{ t('admin.strategy.viewPublish') }}
-          </button>
-          <RouterLink :to="askActiveAgentTo" class="btn btn-ghost btn-sm">
-            {{ t('admin.strategy.activeBannerAskAgent') }}
-          </RouterLink>
-        </div>
-      </section>
-
-      <SharedSignalHubCard
-        v-if="state"
-        :sharedSignal="state.shared_signal"
-        :guardrails="state.execution_guardrails"
+      <StrategyRunTab
+        ref="runPanel"
+        v-if="activeView === 'overview'"
+        :key="hubRefreshTick"
+        :controlState="state"
         :isSuperadmin="auth.isSuperadmin"
-        @refresh="loadState"
+        :highlightVersionId="importedVersion"
+        :openHistoryOnMount="openHistoryOnMount"
+        @changed="loadState"
+        @open-import="importInitialUrl = ''; importInitialJson = ''; importModalOpen = true"
+        @highlight-consumed="importedVersion = ''"
       />
-
-      <ReportPanel v-if="activeView === 'overview'" mode="strategy" />
     </div>
 
-    <!-- 2. Suite Hub -->
+    <!-- 2. Suite Market -->
     <div
       id="st-panel-suites"
       role="tabpanel"
@@ -386,6 +333,7 @@ onMounted(loadState);
       v-show="activeView === 'suites'"
     >
       <StrategyPlazaTab
+        ref="plazaPanel"
         v-if="activeView === 'suites'"
         :key="hubRefreshTick"
         :state="state"
@@ -393,20 +341,23 @@ onMounted(loadState);
         @open-import-url="openImportWithUrl"
         @open-import-json="openImportWithJson"
         @open-import-modal="importInitialUrl = ''; importInitialJson = ''; importModalOpen = true"
+        @go-run="onPlazaChanged(true, $event)"
+        @changed="onPlazaChanged(false)"
       />
     </div>
 
-    <!-- 3. Research & Replay Workbench & 4. Publish & History -->
+    <!-- 3. Backtest & Research Lab -->
     <div
-      v-if="activeView === 'research' || activeView === 'publish'"
-      :id="`st-panel-${activeView}`"
+      id="st-panel-research"
       role="tabpanel"
-      :aria-labelledby="`st-tab-${activeView}`"
+      aria-labelledby="st-tab-research"
       tabindex="0"
+      v-show="activeView === 'research'"
     >
       <StrategyWorkbenchTab
-        :key="`${hubRefreshTick}-${activeView}`"
-        :section-mode="activeView"
+        v-if="activeView === 'research'"
+        :key="hubRefreshTick"
+        section-mode="research"
         :imported-version="importedVersion"
         :applied-rules="pendingDraftRules"
         :isSuperadmin="auth.isSuperadmin"
@@ -511,55 +462,7 @@ onMounted(loadState);
   font-size: var(--text-xs);
   color: var(--ds-color-text-description);
 }
-.st-kpi-strip {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-.st-kpi-cell {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
-  padding: var(--ds-space-3) var(--ds-space-4);
-}
-.st-kpi-label {
-  font-size: var(--text-3xs);
-  color: var(--ds-color-text-description);
-}
-.st-kpi-value {
-  font-size: var(--text-md);
-  font-weight: 600;
-  color: var(--ds-color-text-primary);
-}
-.st-kpi-value.is-up {
-  color: var(--up);
-}
-.st-kpi-value.is-warn {
-  color: var(--warn);
-}
-.st-active-banner {
-  flex-direction: row;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ds-space-3);
-  padding: var(--ds-space-3) var(--ds-space-4);
-  flex-wrap: wrap;
-}
-.st-banner-info {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  min-width: 0;
-}
-.st-banner-title-row,
-.st-banner-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-  flex-wrap: wrap;
-}
 @media (max-width: 960px) {
-  .st-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .st-header-actions { gap: var(--ds-space-2); }
 }
 @media (max-width: 767px) {

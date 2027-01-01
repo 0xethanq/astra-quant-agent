@@ -305,6 +305,8 @@ def build_canonical_market_snapshot(
     trigger_type: str = "scheduled",
 ) -> Dict[str, Any]:
     """Assemble deterministic JSON-serializable point-in-time CanonicalMarketSnapshot v2."""
+    from astra_backend.market_evidence import instrument_evidence, market_fingerprint
+
     ts_ms = int(as_of_ms if as_of_ms is not None else time.time() * 1000)
     pkgs = [p for p in (packages or []) if isinstance(p, dict)]
     pkg_by_inst = {str(p.get("instId") or ""): p for p in pkgs if p.get("instId")}
@@ -315,8 +317,12 @@ def build_canonical_market_snapshot(
 
     instruments_out: List[Dict[str, Any]] = []
     for p in pkgs:
+        if environment == "shadow" and isinstance(p.get("_primary_market"), dict):
+            instruments_out.append(dict(p["_primary_market"]))
+            continue
         qf = p.get("quant_factors") if isinstance(p.get("quant_factors"), dict) else {}
         instruments_out.append({
+            **instrument_evidence(p, ts_ms),
             "instId": str(p.get("instId") or ""),
             "name": str(p.get("name") or ""),
             "type": str(p.get("type") or "crypto"),
@@ -401,6 +407,7 @@ def build_canonical_market_snapshot(
         },
         "macro_overlay": macro_overlay,
         "instruments": instruments_out,
+        "market_fingerprint": market_fingerprint(instruments_out),
         "positions": positions_out,
         "pending_orders": pend_out,
         "context": {

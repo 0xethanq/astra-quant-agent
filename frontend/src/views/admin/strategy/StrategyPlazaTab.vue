@@ -12,10 +12,12 @@ import {
 } from 'lucide-vue-next';
 import BaseDialog from '../../../components/base/BaseDialog.vue';
 import BaseSwitch from '../../../components/base/BaseSwitch.vue';
+import { useConfirm } from '../../../composables/useConfirm';
 import { useApi } from '../../../composables/useApi';
 import { useI18n } from '../../../composables/useI18n';
 import { useToast } from '../../../composables/useToast';
 import { editionState } from '../../../config/edition';
+import type { WorkbenchPayload } from './workbenchLogic';
 import SuiteCatalog from './SuiteCatalog.vue';
 
 const props = defineProps<{
@@ -27,9 +29,12 @@ const emit = defineEmits<{
   (e: 'open-import-url', url: string): void;
   (e: 'open-import-modal'): void;
   (e: 'open-import-json', jsonText: string): void;
+  (e: 'go-run', versionId?: string): void;
+  (e: 'changed'): void;
 }>();
 
 const { api } = useApi();
+const { ask } = useConfirm();
 const { t } = useI18n();
 const toast = useToast();
 
@@ -63,11 +68,31 @@ const plazaPublicUrl = computed(() => {
   return '/api/v1/public/plaza/profile';
 });
 
-const importedVersions = computed<any[]>(() => {
-  const list = props.state?.strategy_workbench?.versions;
-  if (!Array.isArray(list)) return [];
-  return list.filter((v) => v && v.source_meta);
-});
+const inventory = ref<WorkbenchPayload>();
+const inventoryError = ref('');
+const inventoryBusy = ref(false);
+const importedVersions = computed(() => inventory.value?.versions.filter(v => v.source_meta?.package_id) || []);
+function installed(id: string) {
+  const digest = starterPackages.value.find(pkg => pkg.package_id === id)?.integrity?.canonical_sha256;
+  const matches = importedVersions.value.filter(v => v.source_meta?.package_id === id
+    && (!digest || v.source_meta?.canonical_sha256 === digest));
+  return matches.find(v => v.id === inventory.value?.active_version) || matches[0];
+}
+
+async function loadInventory() {
+  if (inventoryBusy.value) return;
+  inventoryBusy.value = true;
+  inventoryError.value = '';
+  try {
+    inventory.value = await api<WorkbenchPayload>('/api/v1/admin/strategy-workbench');
+  } catch (err) {
+    inventoryError.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    inventoryBusy.value = false;
+  }
+}
+
+defineExpose({ loadInventory });
 
 const previewCloneRisk = computed(() => plazaPreviewData.value?.strategy_clone_payload?.risk_settings || null);
 const previewCloneVisible = computed(() => Boolean(plazaPreviewData.value?.strategy_clone_payload?.visible));
@@ -159,21 +184,86 @@ function importPreviewPackage() {
 
 async function loadStarterPackages() {
   try {
-    const res = await api<{ starter_packages?: any[] }>('/api/v1/admin/strategy-hub/capabilities');
-    starterPackages.value = Array.isArray(res?.starter_packages) ? res.starter_packages.filter(pkg => pkg.kind === 'strategy') : [];
+    const res = await api<{ starter_packages?: any[]; experimental_starters?: any[] }>('/api/v1/admin/strategy-hub/capabilities');
+    starterPackages.value = [...(res?.starter_packages || []), ...(res?.experimental_starters || [])]
+      .filter(pkg => pkg.kind === 'strategy');
   } catch {
     starterPackages.value = [];
   }
 }
 
 const starterCards = computed(() => starterPackages.value.map((pkg) => {
-  const isSqueeze = pkg.package_id === 'astra-official/ai-volatility-squeeze';
+  const pid = String(pkg.package_id || '');
+  if (pid === 'astra-official/ai-range-reclaim') {
+    return { pkg, title: t('admin.strategy.rangeTitle'), description: t('admin.strategy.rangeDesc') };
+  }
+  if (pid === 'astra-official/ai-volatility-squeeze') {
+    return { pkg, title: t('admin.strategy.plazaSqueezeTitle'), description: t('admin.strategy.plazaSqueezeDesc') };
+  }
+  if (pid === 'astra-official/ai-trend-swing') {
+    return { pkg, title: t('admin.strategy.plazaTrendSwingTitle'), description: t('admin.strategy.plazaTrendSwingDesc') };
+  }
+  if (pid === 'astra-official/ai-defensive-4h') {
+    return { pkg, title: t('admin.strategy.plazaDefensive4hTitle'), description: t('admin.strategy.plazaDefensive4hDesc') };
+  }
   return {
     pkg,
-    title: isSqueeze ? t('admin.strategy.plazaSqueezeTitle') : (pkg.metadata?.name || pkg.package_id),
-    description: isSqueeze ? t('admin.strategy.plazaSqueezeDesc') : pkg.metadata?.summary,
+    title: pkg.metadata?.name || pid,
+    description: pkg.metadata?.summary,
   };
 }));
+
+const installingStarter = ref('');
+const canInstall = computed(() => Boolean(
+  props.isSuperadmin && !installingStarter.value && !inventoryBusy.value && !inventoryError.value &&
+  inventory.value?.account_scope && inventory.value.account_scope === props.state?.strategy_workbench?.account_scope,
+));
+
+async function quickInstallStarter(pkg: Record<string, any>, enableShadow: boolean) {
+  const pid = String(pkg.package_id || '');
+  if (!canInstall.value || !pid || installed(pid)) return;
+  installingStarter.value = pid;
+  try {
+    const scope = inventory.value?.account_scope;
+    const cfg = inventory.value?.shadow_portfolio?.portfolio;
+    if (enableShadow) {
+      if (!cfg || cfg.selected_version_ids.length >= cfg.max_concurrent_arms) {
+        toast.warn(t('admin.strategy.noShadowSlot'));
+        return;
+      }
+      const selected = cfg.selected_version_ids.map(id =>
+        inventory.value?.versions.find(v => v.id === id)?.name || id.slice(0, 10));
+      if (!await ask({
+        title: t('admin.strategy.plazaInstallAndShadowBtn'),
+        desc: t('admin.strategy.previewShadow', undefined, {
+          slots: cfg.max_concurrent_arms - selected.length, selected: selected.join(' · ') || '—',
+          daily: cfg.max_daily_cost_usd, limit: cfg.max_cost_usd_per_arm, equity: cfg.initial_equity,
+        }),
+        okText: t('admin.strategy.plazaInstallAndShadowBtn'),
+      })) return;
+    }
+    if (!scope || scope !== props.state?.strategy_workbench?.account_scope || inventory.value?.account_scope !== scope) {
+      throw new Error(t('admin.strategy.reviewError'));
+    }
+    const res = await api<{ installed?: { version_id: string }[] }>('/api/v1/admin/strategy-hub/starters/install', {
+      method: 'POST',
+      body: JSON.stringify({
+        account_scope: props.state?.strategy_workbench?.account_scope,
+        expected_revision: cfg?.revision ?? 0,
+        package_ids: [pid],
+        apply_advisory_risk: false,
+        enable_shadow: enableShadow,
+      }),
+    });
+    toast.ok(t('admin.strategy.plazaStarterInstalledToast', undefined, { count: res.installed?.length || 1 }));
+    if (enableShadow) emit('go-run', res.installed?.[0]?.version_id);
+    else emit('changed');
+  } catch (err) {
+    toast.err(t('admin.strategy.actionFailed', undefined, { msg: err instanceof Error ? err.message : String(err) }));
+  } finally {
+    installingStarter.value = '';
+  }
+}
 
 function inspectStarterPackage(pkg: Record<string, any>) {
   emit('open-import-json', JSON.stringify(pkg, null, 2));
@@ -181,6 +271,7 @@ function inspectStarterPackage(pkg: Record<string, any>) {
 
 onMounted(() => {
   void loadStarterPackages();
+  void loadInventory();
   void loadPlazaSettings();
 });
 </script>
@@ -197,15 +288,41 @@ onMounted(() => {
         <article v-for="{ pkg, title, description } in starterCards" :key="pkg.package_id" class="sp-card sp-starter">
           <div class="sp-card-head">
             <strong>{{ title }}</strong>
-            <span class="badge mono">{{ t(`admin.strategy.hubKind.${pkg.kind}`) }}</span>
+            <span class="badge mono" :class="pkg.metadata?.tags?.includes('experimental') ? 'badge-warn' : ''">
+              {{ pkg.metadata?.tags?.includes('experimental') ? t('admin.strategy.experimental') : 'v' + pkg.version }}
+            </span>
           </div>
           <p class="sp-muted">{{ description }}</p>
+          <p class="sp-muted">{{ t('admin.strategy.plannedCalls', undefined, { count: 1440 / pkg.payload.cadence_minutes }) }}</p>
           <div class="sp-card-foot">
             <span class="sp-muted mono">{{ pkg.metadata?.timeframe }}</span>
-            <button type="button" class="btn btn-primary btn-sm" @click="inspectStarterPackage(pkg)">
-              <Upload :size="13" aria-hidden="true" />
-              <span>{{ t('admin.strategy.plazaStarterInspectBtn') }}</span>
-            </button>
+            <div class="sp-actions">
+              <button v-if="installed(pkg.package_id)" type="button" class="btn btn-ghost btn-sm" @click="emit('go-run', installed(pkg.package_id)?.id)">
+                {{ t('admin.strategy.plazaGoRunBtn') }}
+              </button>
+              <button
+                v-if="isSuperadmin && !installed(pkg.package_id)"
+                type="button"
+                class="btn btn-primary btn-sm"
+                :disabled="!canInstall"
+                @click="quickInstallStarter(pkg, true)"
+              >
+                <span>{{ t('admin.strategy.plazaInstallAndShadowBtn') }}</span>
+              </button>
+              <button
+                v-if="isSuperadmin && !installed(pkg.package_id)"
+                type="button"
+                class="btn btn-ghost btn-sm"
+                :disabled="!canInstall"
+                @click="quickInstallStarter(pkg, false)"
+              >
+                <span>{{ t('admin.strategy.plazaQuickInstallBtn') }}</span>
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm" @click="inspectStarterPackage(pkg)">
+                <Upload :size="13" aria-hidden="true" />
+                <span>{{ t('admin.strategy.plazaStarterInspectBtn') }}</span>
+              </button>
+            </div>
           </div>
         </article>
       </div>
@@ -243,20 +360,29 @@ onMounted(() => {
     <!-- Section 2: Locally Imported .astra Assets -->
     <section class="card sp-panel">
       <h2>{{ t('admin.strategy.plazaLocalTitle') }}</h2>
-      <div v-if="importedVersions.length" class="sp-list">
+      <p v-if="inventoryError" role="alert">{{ inventoryError }}
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="inventoryBusy" @click="loadInventory">{{ t('common.retry') }}</button>
+      </p>
+      <p v-else-if="!inventory" role="status">{{ t('common.loading') }}</p>
+      <div v-else-if="importedVersions.length" class="sp-list">
         <article v-for="ver in importedVersions" :key="ver.id" class="sp-card">
           <div class="sp-card-head">
             <strong>{{ ver.name }}</strong>
-            <span class="badge badge-accent">{{ t('admin.strategy.plazaLocalVersionBadge') }}</span>
+            <span class="badge badge-accent">{{ t(ver.id === inventory?.active_version ? 'admin.strategy.runPrimaryActiveBadge' : 'admin.strategy.plazaLocalVersionBadge') }}</span>
             <span class="badge">{{ t(`admin.strategy.workbenchMode.${ver.mode}`, ver.mode) }}</span>
             <span class="badge">{{ t(`admin.strategy.hubSignature.${ver.source_meta?.signature_status || 'unsigned'}`) }}</span>
           </div>
-          <p class="sp-muted mono">
-            {{ t('admin.strategy.hubSourceBadge', undefined, {
-              id: ver.source_meta?.package_id || ver.id,
-              ver: ver.source_meta?.package_version || '1.0.0',
-            }) }}
-          </p>
+          <div class="sp-card-foot">
+            <p class="sp-muted mono">
+              {{ t('admin.strategy.hubSourceBadge', undefined, {
+                id: ver.source_meta?.package_id || ver.id,
+                ver: ver.source_meta?.package_version || '1.0.0',
+              }) }}
+            </p>
+            <button type="button" class="btn btn-ghost btn-sm" @click="emit('go-run', ver.id)">
+              {{ t('admin.strategy.plazaGoRunBtn') }}
+            </button>
+          </div>
         </article>
       </div>
       <p v-else class="sp-muted">{{ t('admin.strategy.plazaLocalEmpty') }}</p>

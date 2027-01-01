@@ -6,6 +6,7 @@ import logging
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from astra_backend.execution.limit_expiry import frozen_ttl_ms, matches_entry
 from astra_backend.logging_setup import get_stdout_logger
 from scripts.brain.entry_watches import watch_price_ok
 from scripts.factors.range_repricing import RANGE_PLAYBOOK, range_pending_reason
@@ -399,6 +400,10 @@ def cancel_expired_or_drifted_limit_orders(
         f = factors_by_id.get(inst_id) or {}
         reason = ""
         plan, _owned_intent = owned_plans.get((inst_id, ord_id, side), ({}, None))
+        frozen_ms = frozen_ttl_ms(plan)
+        venue_cid = plan.get("venue_client_order_id") or plan.get("client_order_id")
+        if frozen_ms and not matches_entry(order, inst_id, ord_id, venue_cid, side):
+            continue
         if direction_paused_pairs and plan:
             from astra_backend.exchanges.base import canonical_base as _dr_base
 
@@ -426,9 +431,10 @@ def cancel_expired_or_drifted_limit_orders(
             c_time = int(order.get("cTime") or 0)
         except (TypeError, ValueError):
             c_time = 0
-        if not reason and c_time > 0 and ttl_min > 0 and (now_ms - c_time) > ttl_min * 60_000.0:
-            age_m = int((now_ms - c_time) / 60_000.0)
-            reason = f"限价挂单超时未成交({age_m}m>{ttl_min:g}m)"
+        ttl_ms = frozen_ms if frozen_ms and ttl_minutes is None else int(ttl_min * 60_000)
+        if not reason and c_time > 0 and ttl_ms > 0 and now_ms - c_time >= ttl_ms:
+            age_m = (now_ms - c_time) // 60_000
+            reason = f"限价挂单超时未成交({age_m}m>={ttl_ms / 60_000:g}m)"
 
         if not reason and plan.get("playbook") != RANGE_PLAYBOOK:
             try:
@@ -526,6 +532,7 @@ def cancel_expired_or_drifted_limit_orders(
             _out_log.warning("[限价单生命周期] 撤单失败 instId=%s ordId=%s: %s", inst_id, ord_id, exc)
             continue
         _latest_ord = order
+        _queried_ord = None
         if callable(getattr(okx_rest, "order_details", None)):
             try:
                 _queried_ord = okx_rest.order_details(inst_id, ord_id)
@@ -533,6 +540,12 @@ def cancel_expired_or_drifted_limit_orders(
                     _latest_ord = {**order, **_queried_ord}
             except Exception as _od_exc:
                 _logger.debug("Post-cancel order_details lookup skipped for %s/%s: %s", inst_id, ord_id, _od_exc)
+        if frozen_ms:
+            confirmed = order_execution_fields(_queried_ord) if isinstance(_queried_ord, dict) else {}
+            if (not matches_entry(_queried_ord, inst_id, ord_id, venue_cid, side)
+                    or confirmed.get("state") not in TERMINAL_STATES or "filled_sz" not in confirmed):
+                _out_log.warning("[限价单生命周期] 撤单终态待对账 instId=%s ordId=%s", inst_id, ord_id)
+                continue
         _exec_fields = order_execution_fields(_latest_ord, fallback_state="canceled")
         _had_partial_fill = (
             state == "partially_filled"
@@ -545,19 +558,26 @@ def cancel_expired_or_drifted_limit_orders(
                 plan.get("client_order_id"),
             ) if str(x or "").strip()
         ))
+        if frozen_ms:
+            _cancel_cids = [plan["client_order_id"]] if plan.get("client_order_id") else []
+        recorded = False
         if _cancel_cids:
             try:
                 from astra_backend.trace_store import get_trace_store
                 _trace_store = get_trace_store()
-                if not _had_partial_fill:
+                if not _had_partial_fill and not frozen_ms:
                     _exec_fields["state"] = "canceled"
                 for _cid in _cancel_cids:
                     if _trace_store.apply_order_execution(
                         _cid, venue_order_id=ord_id, checked_ms=now_ms, **_exec_fields,
                     ):
+                        recorded = True
                         break
             except Exception as trace_exc:
                 _logger.warning("Failed to record canceled state for %s/%s: %s", inst_id, ord_id, trace_exc)
+        if frozen_ms and (not recorded or _had_partial_fill or _exec_fields["state"] != "canceled"):
+            _out_log.info("[限价单生命周期] 委托成交或终态变更，保留配额待对账 instId=%s ordId=%s", inst_id, ord_id)
+            continue
         msg = f"[{inst_id}] 自动撤单释放配额 ({reason}, ordId={ord_id})"
         _out_log.info("[限价单生命周期] %s", msg)
         if isinstance(executed_actions, list):
@@ -585,7 +605,10 @@ def cancel_expired_or_drifted_limit_orders(
                     }
                     _all_unreleased = list(_mgr.list_unreleased(_env_mode) or [])
                     _exact = [r for r in _all_unreleased if str(r.get("intent_id") or "") in _plan_intent_ids]
-                    if _exact:
+                    if frozen_ms:
+                        _targets = [r for r in _exact if r.get("account_key") == account
+                                    and r.get("intent_id") == plan.get("intent_id")]
+                    elif _exact:
                         # P0-6: allow releasing STATE_CONFIRMED only on exact intent_id match for an unfilled canceled order.
                         _targets = _exact
                     else:

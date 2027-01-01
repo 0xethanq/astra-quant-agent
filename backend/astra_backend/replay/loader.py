@@ -135,6 +135,7 @@ def _model_decisions(
     cache_policy: Literal["reuse", "bypass_read", "no_write"] = "reuse",
     anonymization_mode: str = "off",
     trial_index: int = 0,
+    reserve_cost: Callable | None = None,
 ) -> dict:
     from astra_backend.llm_manager import execute_llm_request
     from scripts.evolution.review_context import repair_json_object
@@ -193,6 +194,17 @@ def _model_decisions(
         budget["budget_halted"] = usage_tracker["budget_halted"] = True
         usage_tracker["last_call"] = {"source": "budget_halted", "cache_hit": False, "latency_ms": 0, "truncated": False}
         raise RuntimeError("Replay LLM budget guardrail exceeded or model price unavailable")
+    settle = None
+    if reserve_cost:
+        # Unlisted providers have no reliable rate. Reserve a conservative minimum.
+        reserved = reserved if known else max(reserved, Decimal("0.10"))
+        settle = reserve_cost(reserved) if used_cost + reserved <= cost_limit else None
+        if settle is None:
+            usage_tracker["budget_halted"] = True
+            usage_tracker["last_call"] = {"source": "budget_halted"}
+            raise RuntimeError("Insufficient shadow budget")
+        usage_tracker["budget_halted"] = False
+        usage_tracker["pending_estimate"] = format(reserved, "f")
     budget["attempts"] = used_calls + 1
     budget["committed_tokens"] = used_tok + prompt_bound + output_limit
     budget["committed_usd"] = format(used_cost + reserved, "f")
@@ -226,7 +238,7 @@ def _model_decisions(
         content_str, _, exec_usage, latency = execute_llm_request(
             messages, model=model, base_url=runtime["base_url"], api_key=runtime["api_key"],
             api_format=runtime.get("api_format"), reasoning_effort=runtime.get("reasoning_effort"),
-            temperature=0, response_format=req_fmt, timeout=60, allow_fallback=False,
+            temperature=0, response_format=req_fmt, timeout=40 if reserve_cost else 60, allow_fallback=False,
             replay_output_limit=output_limit,
         )
         usage_info = _extract_provider_usage(exec_usage)
@@ -251,6 +263,12 @@ def _model_decisions(
         cost_dec, pricing_known = estimate_spend_usd_decimal(model, p_tok, c_tok, cached_in_tok)
     if not cost_dec.is_finite() or cost_dec < 0:
         raise ValueError("Invalid model cost")
+    if settle:
+        if (not usage_reported or not pricing_known) and usage_info.get("cost_usd") is None:
+            cost_dec = reserved
+            usage_tracker["unconfirmed_calls"] = usage_tracker.get("unconfirmed_calls", 0) + 1
+        settle(cost_dec)
+        usage_tracker.pop("pending_estimate", None)
     budget["committed_tokens"] = used_tok + (max(t_tok, p_tok + c_tok) if usage_reported else prompt_bound + output_limit)
     budget["committed_usd"] = format(used_cost + (cost_dec if usage_reported or "cost_usd" in usage_info else reserved), "f")
     if budget["committed_tokens"] > max_total_tokens or Decimal(budget["committed_usd"]) > cost_limit:

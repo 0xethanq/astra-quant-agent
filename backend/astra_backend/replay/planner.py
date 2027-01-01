@@ -524,6 +524,8 @@ def build_bar_packages(
 ) -> list[dict[str, Any]]:
     """Assemble closed-bar market packages for Pure-AI replay cycles."""
     _ = is_v2, is_v3
+    from scripts.factors.opportunity_bundle import aggregate_15m_to_1h
+
     row_idx = (timestamp - _ms(start_day)) // BAR_MS
     fn_4h = replay_attr("compute_4h_features", compute_4h_features)
     pkgs: list[dict[str, Any]] = []
@@ -563,6 +565,8 @@ def build_bar_packages(
             "macro_4h": macro_4h,
             "structure_1h": structure_1h,
             "market_regime": market_regime,
+            "bars_1h": aggregate_15m_to_1h(minutes[symbol][max(0, row_idx - 131):row_idx + 1], as_of_ms=as_of),
+            "funding_rate_unit": "fraction",
             "fundingRate": fr,
             "funding_rate_available": fr is not None,
             "smart_money": {"oi_usd": oi_usd} if oi_usd is not None else None,

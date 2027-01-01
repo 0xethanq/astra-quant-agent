@@ -1,5 +1,11 @@
 """ASTRA standalone backend package.
 - `strategy_suite.py` — Version-scoped strategy configuration, factor and execution gates.
+- `market_evidence.py` — Closed-hour evidence and market fingerprints.
+- `shadow_experiments.py` — Simulation-only versions and passive quote trials.
+- `shadow_worker.py` — Bounded trader snapshot queue and background shadow evaluation.
+- `shadow_portfolio.py` — Account selection, transitions and cost reservations.
+- `shadow_comparison.py` — Matched observations, returns and daily reports.
+- `shadow_matching.py` — Replay closed trade minutes between shadow decisions.
 - `shadow_report.py` — Summarize sandbox accounting and shadow risk.
 - `strategy_tracker_migration.py` — Reconcile active strategy attributes on persisted positions.
 - `strategy_models.py` — Strategy draft contracts and mode validation.

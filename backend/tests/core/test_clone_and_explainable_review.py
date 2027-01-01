@@ -23,7 +23,7 @@ def test_task04_full_clone_preserves_suite_entry_policy_and_playbooks_without_dr
     monkeypatch.setattr(instrument_pool, "load_instruments", lambda: [{"instId": symbol}])
 
     # Import Pure-AI starter suite
-    pkg, = _starter_packages()
+    pkg = _starter_packages()[0]
     imp = import_package(pkg)
     parent_id = imp["imported_id"]
     parent = get_version(parent_id)
@@ -89,7 +89,7 @@ def test_task05_review_returns_explainable_verdict_and_checklist(tmp_path, monke
     monkeypatch.setattr(wb, "account_key", lambda: account)
     monkeypatch.setattr(instrument_pool, "load_instruments", lambda: [{"instId": symbol}])
 
-    pkg, = _starter_packages()
+    pkg = _starter_packages()[0]
     vid = import_package(pkg)["imported_id"]
 
     # No replay & no shadow -> needs_evidence

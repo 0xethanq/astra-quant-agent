@@ -395,11 +395,11 @@ def test_workbench_and_control_plane_http_endpoints(monkeypatch, tmp_path):
 
     assert client.get(f"{base}/golden-scenarios").status_code == 404
 
-    sh_start = client.post(f"{base}/shadow/start", json={"candidate_version_id": v2_id})
+    sh_start = client.post(f"{base}/shadow/start", json={"candidate_version_id": v2_id, "account_scope": "okx:demo:http"})
     assert sh_start.status_code == 200
     assert sh_start.json()["shadow"]["status"] == "active"
     assert client.get(f"{base}/shadow").json()["shadow"]["candidate_version_id"] == v2_id
-    sh_stop = client.post(f"{base}/shadow/stop")
+    sh_stop = client.post(f"{base}/shadow/stop", params={"account_scope": "okx:demo:http"})
     assert sh_stop.status_code == 200
     assert sh_stop.json()["shadow"]["status"] == "stopped"
 

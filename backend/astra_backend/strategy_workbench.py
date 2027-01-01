@@ -448,7 +448,7 @@ class StrategyChanged(ValueError):
 
 def _record_activation(
     state: dict, account: str, version_id: str, *, actor: str, reason: str, action: str,
-    review: dict | None = None, idempotency_key: str | None = None,
+    review: dict | None = None, idempotency_key: str | None = None, move_previous_to_shadow: bool = False,
 ) -> None:
     current = state["active"].get(account)
     state["previous"][account] = current
@@ -461,6 +461,7 @@ def _record_activation(
         "actor": actor,
         "reason": reason,
         "action": action,
+        "move_previous_to_shadow": move_previous_to_shadow,
         **({"review": review} if review is not None else {}),
         **({"idempotency_key": idempotency_key} if idempotency_key else {}),
     })
@@ -501,6 +502,14 @@ def migrate_active_llm_strategy(account: str, *, expected: str, actor: str) -> d
         return version
 
 
+def _commit_transition(path: Path, state: dict, account: str) -> None:
+    """The activation history doubles as a durable handoff intent for interrupted writes."""
+    from astra_backend.shadow_portfolio import reconcile_transition
+
+    _atomic_write_json(path, state)
+    reconcile_transition(account, state["activation_history"][account][-1])
+
+
 def activate(
     account: str,
     version_id: str | None,
@@ -510,6 +519,7 @@ def activate(
     reason: str = "",
     review: dict | None = None,
     idempotency_key: str | None = None,
+    move_previous_to_shadow: bool = False,
 ) -> dict:
     path = _path()
     with file_lock(path):
@@ -521,7 +531,8 @@ def activate(
             if matched is not None:
                 prev_review_id = (matched.get("review") or {}).get("review_id")
                 req_review_id = (review or {}).get("review_id")
-                if matched.get("to_version") == version_id and prev_review_id == req_review_id:
+                if (matched.get("to_version") == version_id and prev_review_id == req_review_id
+                        and bool(matched.get("move_previous_to_shadow")) == move_previous_to_shadow):
                     return {
                         "account": account,
                         "from_version": matched.get("from_version"),
@@ -548,9 +559,9 @@ def activate(
         if changed:
             _record_activation(
                 state, account, version_id, actor=actor, reason=reason, action="activate",
-                review=review, idempotency_key=idempotency_key,
+                review=review, idempotency_key=idempotency_key, move_previous_to_shadow=move_previous_to_shadow,
             )
-            _atomic_write_json(path, state)
+            _commit_transition(path, state, account)
     return {"account": account, "from_version": current, "to_version": version_id, "changed": changed}
 
 
@@ -592,7 +603,7 @@ def rollback_to_version(
         if changed:
             _record_activation(state, account, resolved, actor=actor,
                                reason=reason or f"rollback(steps={steps})", action="rollback")
-            _atomic_write_json(path, state)
+            _commit_transition(path, state, account)
     return {"account": account, "from_version": current, "to_version": resolved, "changed": changed}
 
 
