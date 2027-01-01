@@ -102,6 +102,8 @@ const experiments = computed(() => {
   return [
     { id: modes?.mirror || '', label: t('admin.strategy.mirror') },
     { id: modes?.half || '', label: t('admin.strategy.halfDistance') },
+    { id: modes?.lock || '', label: t('admin.strategy.lockTrial') },
+    { id: modes?.confirm || '', label: t('admin.strategy.confirmTrial') },
   ].filter(mode => mode.id);
 });
 const displayReport = computed(() => comparisonCandidate.value || simulatedBaseline.value
@@ -835,6 +837,8 @@ onMounted(async () => {
           <span>{{ formatSignedPct(portfolioView?.comparison.rows[mode.id]?.return_pct) }}</span>
           <template v-for="arm in shadowArms.filter(a => a.candidate_version_id === mode.id)" :key="arm.arm_id">
             <span class="sr-muted">{{ armStatusLabel(arm.effective_status) }} · {{ arm.initial_equity }} USDT · USD {{ arm.token_usage?.estimated_cost_usd ?? '—' }}</span>
+            <span v-if="mode.id.startsWith('sim-lock-')" class="sr-muted">{{ t('admin.strategy.lockStats', undefined, { count: arm.lock_count ?? 0, gaps: arm.mark_gaps ?? 0 }) }}</span>
+            <span v-if="mode.id.startsWith('sim-confirm-')" class="sr-muted">{{ t('admin.strategy.confirmStats', undefined, { count: arm.watch_count ?? 0 }) }}</span>
             <button type="button" class="btn btn-sm btn-ghost" @click="divergenceArm = arm">{{ t('admin.strategy.reviewPairs') }}</button>
             <button v-if="isSuperadmin" type="button" class="btn btn-sm btn-ghost" :disabled="busy" @click="resetArm(arm)">{{ t('admin.strategy.runResetArmBtn') }}</button>
           </template>

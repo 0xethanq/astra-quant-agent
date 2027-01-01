@@ -156,6 +156,10 @@ def _adapter_report_summary(state: Dict[str, Any]) -> Dict[str, Any]:
         "divergence_rate_pct": div_rate,
         "recent_divergences": list((state.get("divergence_log") or [])[-50:]),
         "equity_curve": list((state.get("equity_curve") or [])[-250:]),
+        "lock_count": state.get("lock_count", 0),
+        "watch_count": sum(0 <= (state.get("last_step_at_ms") or 0) - w["at"] <= 3_600_000
+                           for w in (state.get("pullback_watches") or {}).values()),
+        "mark_gaps": state.get("mark_gaps", 0),
         "token_usage": dict(state.get("token_usage") or {}),
         "action_counts": dict(state.get("action_counts") or {}),
         "forward_ai_attribution": summarize_forward_counterfactual_ledger(

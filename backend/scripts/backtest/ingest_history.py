@@ -572,6 +572,16 @@ def _venue_key(venue: str, environment: str) -> str:
     return "gate-testnet" if environment == "demo" else "gate"
 
 
+def history_fetchers(venue: str):
+    """Select the existing public data readers for one venue."""
+    fetchers = {
+        "okx": (fetch_paginated_okx_candles, fetch_okx_funding_history, fetch_okx_oi_history),
+        "binance": (fetch_paginated_binance_candles, fetch_binance_funding_history, fetch_binance_oi_history),
+        "gate": (fetch_paginated_gate_candles, fetch_gate_funding_history, fetch_gate_oi_history),
+    }
+    return fetchers[venue]
+
+
 def ingest_universe_history(
     warehouse: Optional[MarketReplayWarehouse] = None,
     *,
@@ -612,12 +622,7 @@ def ingest_universe_history(
         from instrument_pool import load_instruments
         symbols = [item["instId"] for item in load_instruments() if item.get("instId")]
 
-    fetchers = {
-        "okx": (fetch_paginated_okx_candles, fetch_okx_funding_history, fetch_okx_oi_history),
-        "binance": (fetch_paginated_binance_candles, fetch_binance_funding_history, fetch_binance_oi_history),
-        "gate": (fetch_paginated_gate_candles, fetch_gate_funding_history, fetch_gate_oi_history),
-    }
-    candle_fn, funding_fn, oi_fn = fetchers[v]
+    candle_fn, funding_fn, oi_fn = history_fetchers(v)
 
     now_ms = int(time.time() * 1000)
     default_cutoff = now_ms - int(max(1, days) * 86400 * 1000)

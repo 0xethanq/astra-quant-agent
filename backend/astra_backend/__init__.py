@@ -2,6 +2,7 @@
 - `strategy_suite.py` — Version-scoped strategy configuration, factor and execution gates.
 - `market_evidence.py` — Closed-hour evidence and market fingerprints.
 - `shadow_experiments.py` — Simulation-only versions and passive quote trials.
+- `shadow_rules.py` — Isolated profit protection and pullback confirmation trials.
 - `shadow_worker.py` — Bounded trader snapshot queue and background shadow evaluation.
 - `shadow_portfolio.py` — Account selection, transitions and cost reservations.
 - `shadow_comparison.py` — Matched observations, returns and daily reports.

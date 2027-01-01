@@ -28,6 +28,8 @@ const colors = ['#1898da', '#16aa86', '#b07aec', '#ed6788', '#a38d29'];
 const label = (key: string) => {
   if (key === 'primary' && props.report.simulated_id) return t('admin.strategy.mirror');
   if (key.startsWith('sim-mirror-')) return t('admin.strategy.mirror');
+  if (key.startsWith('sim-lock-')) return t('admin.strategy.lockTrial');
+  if (key.startsWith('sim-confirm-')) return t('admin.strategy.confirmTrial');
   if (key.startsWith('sim-half-')) return t('admin.strategy.halfDistance');
   return props.names[key] || key.slice(0, 8);
 };

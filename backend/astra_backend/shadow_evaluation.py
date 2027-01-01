@@ -155,6 +155,7 @@ def _evaluate_shadow_decisions(
         news_events=events,
     )
 
+    usage_tracker.pop("confirmation", None)
     usage_tracker.pop("quotes", None)
     usage_tracker.pop("direction_blocks", None)
     usage_tracker["market_fingerprint"] = market_fingerprint(snap["instruments"])
@@ -187,6 +188,16 @@ def _evaluate_shadow_decisions(
         adjusted, audit = reprice_plan(plan, pkgs, specs, half=version["_simulation"] == "half",
                                        min_rr=risk["min_rr"])
         usage_tracker.setdefault("quotes", {}).update(audit)
+        return adjusted
+
+    def _confirm(plan, pkgs):
+        if version.get("_simulation") != "confirm":
+            return plan
+        from astra_backend.shadow_rules import confirm_pullbacks
+
+        adjusted, votes = confirm_pullbacks(plan, pkgs, version["_watches"], now_ms=now_ms,
+                                           min_rr=risk["min_rr"], quotes=usage_tracker.get("quotes", {}))
+        usage_tracker.setdefault("confirmation", {}).update(votes)
         return adjusted
 
     def _call_ai(user_obj: Dict[str, Any]) -> Dict[str, Any]:
@@ -259,6 +270,7 @@ def _evaluate_shadow_decisions(
         strict_v2=False,
         risk_values={"ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 0, **(version.get("risk_snapshot") or {})},
     )
+    norm_plan = _confirm(norm_plan, packages)
     trace_holder: Dict[str, Any] = {}
     signals = build_orders_from_v2_plan(
         plan=norm_plan,
@@ -324,6 +336,7 @@ def _evaluate_shadow_decisions(
             min_leverage=min_lev, max_leverage=max_lev, strict_v2=False,
             risk_values={"ASTRA_CONFIDENCE_TIER_SIZING_ENABLED": 0, **(version.get("risk_snapshot") or {})},
         )
+        n2 = _confirm(n2, sub_pkgs)
         reentries = build_orders_from_v2_plan(
             plan=n2, packages=sub_pkgs, adapter=adapter, live=live_now, owned=owned,
             risk=risk, risk_ratio=risk_ratio, cadence_ms=cadence_ms, timestamp_ms=now_ms,

@@ -677,14 +677,14 @@ def test_shadow_reasoning_deadline_and_settlement(portfolio_env, monkeypatch, co
         {"prompt_tokens": 15000, "completion_tokens": 15684, "cost_usd": "0.003"}, 217042,
     )) as request:
         step(None)
-    assert request.call_count == 2
+    assert request.call_count == 4
     for call in request.call_args_list:
         assert call.kwargs["timeout"] == call.kwargs["total_timeout"] == expected
         assert call.kwargs["allow_fallback"] is False
         assert 15684 <= call.kwargs["replay_output_limit"] <= 24576
         assert sr.SHADOW_STEP_TIMEOUT > 2 * expected
     report = sp.get_shadow_portfolio_view(account)
-    assert report["portfolio"]["daily_cost_spent_usd"] == 0.006
+    assert report["portfolio"]["daily_cost_spent_usd"] == 0.012
     for arm in report["arms"]:
         assert arm["successful"] == 1
         assert arm["token_usage"]["committed_tokens"] == 30684
@@ -750,8 +750,8 @@ def test_quote_experiments_do_not_share_cached_decisions(portfolio_env, monkeypa
                                expected_revision=view["portfolio"]["revision"])
     step()
     report = sp.get_shadow_portfolio_view(account)
-    assert len(calls) == 2
-    assert report["portfolio"]["daily_cost_spent_usd"] == 0.16
+    assert len(calls) == 4
+    assert report["portfolio"]["daily_cost_spent_usd"] == 0.32
     assert {arm["candidate_version_id"] for arm in report["arms"]} == set(pair)
     for arm in report["arms"]:
         assert arm["token_usage"]["attempts"] == 1
@@ -764,7 +764,7 @@ def test_simulations_bound_to_active_version_and_revision(portfolio_env):
     account, a, b, c, calls, step = portfolio_env
     view = sp.get_shadow_portfolio_view(account)
     ids = view["experiments"]
-    assert set(ids) == {"mirror", "half"}
+    assert set(ids) == {"mirror", "half", "lock", "confirm"}
     with pytest.raises(ValueError, match="simulated primary"):
         sp.get_shadow_portfolio_view(account, simulated=True)
     with pytest.raises(wb.StrategyChanged):
@@ -775,7 +775,7 @@ def test_simulations_bound_to_active_version_and_revision(portfolio_env):
     with pytest.raises(wb.StrategyChanged):
         sp.enable_installed_shadows(account, [b], actor="admin", expected_revision=revision)
     step()
-    assert len(calls) == 3
+    assert len(calls) == 5
     report = sp.get_shadow_portfolio_view(account, candidate=c, simulated=True)
     assert report["comparison"]["simulated_id"] == ids["mirror"]
     assert report["primary"]["live_equity_usdt"] is None
@@ -888,3 +888,43 @@ def test_quote_variant_rechecks_reward_after_moving_entry():
     assert original["decisions"][iid]["action"] == "BUY_LONG"
     assert variant["decisions"][iid]["action"] == "WAIT" and audit[iid]["adjusted"] is None
     assert plan["decisions"][iid]["entry_price"] == 98
+
+
+def test_confirm_observation_persists_only_in_c_and_rechecks_price(portfolio_env):
+    from astra_backend import shadow_portfolio as sp, shadow_runner as sr
+
+    acct, primary, *_ = portfolio_env
+    view = sp.get_shadow_portfolio_view(acct)
+    ids = view["experiments"]
+    sp.update_shadow_portfolio(acct, enabled=True, selected_version_ids=[ids["lock"], ids["confirm"]],
+                               expected_revision=view["portfolio"]["revision"])
+    iid = "BTC-USDT-SWAP"
+    t = 1_800_000_000_000
+    bar = 900_000
+    plan = dict(action="BUY_LONG", entry_price=100, stop_loss_price=90, take_profit_price=120,
+                playbook="trend_continuation", execution_style="pullback_limit", confidence=80,
+                summary_reason="pullback")
+    pkg = dict(instId=iid, price=103, askPx=104, bidPx=102, tickSz="0.1",
+               range_bars_15m=[[t + j*bar, 100, 104, 98, 102, 1] for j in range(-1, 4)],
+               volume_money_flow={"cvd_5m_usd": -10})
+
+    def evaluate(at):
+        def model(**kwargs):
+            return {"decisions": {iid: dict(plan)}}, {"prompt_tokens": 50, "completion_tokens": 10, "cost_usd": 0.01}
+        sr.step_shadow_for_account(acct, all_factors=[pkg], llm_call_fn=model, as_of_ms=at)
+        return {key: sr._read_session(sr._arm_state_path(acct, ids[key])) for key in ("lock", "confirm")}
+
+    first = evaluate(t)
+    assert first["confirm"]["pullback_watches"][iid]["anchor"] == "100"
+    assert not first["confirm"]["adapter_state"]["open_orders"]
+    assert first["lock"]["adapter_state"]["open_orders"] and "pullback_watches" not in first["lock"]
+    assert next(iter(first["lock"]["adapter_state"]["open_orders"].values()))["exit_policy"] == "shadow_lock"
+    plan["entry_price"] = 101
+    pkg["volume_money_flow"]["cvd_5m_usd"] = 20
+    second = evaluate(t + 4*bar)
+    c = second["confirm"]
+    assert not c["pullback_watches"]
+    assert c["token_usage"]["confirmation"][iid]["votes"] == ["reclaim", "flow"]
+    order, = c["adapter_state"]["open_orders"].values()
+    assert order["price"] == 101 and order["strict_limit_fill"]
+    assert sp.get_shadow_portfolio_config(acct)["experiment_primary"] == primary
