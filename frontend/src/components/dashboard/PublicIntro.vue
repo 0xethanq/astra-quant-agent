@@ -44,26 +44,22 @@ function dismiss() {
 </script>
 
 <template>
-  <aside v-if="visible" class="border-b border-[var(--line-1)] bg-[var(--surface-2)] text-xs">
-    <div class="mx-auto flex max-w-[1600px] items-start gap-2 px-4 py-2 sm:px-6 2xl:px-8 md:items-center">
-      <div class="flex flex-1 flex-wrap items-center justify-between gap-2">
-        <div class="hidden items-center gap-2 md:flex">
-          <span class="badge badge-accent inline-flex shrink-0 items-center gap-1">
-            <Gift :size="12" aria-hidden="true" />
-            <span>{{ t('dash.firstRun.public.rebateBadge') }}</span>
-          </span>
+  <aside v-if="visible" class="mx-auto w-full max-w-[1600px] px-4 pt-3 sm:px-6 2xl:px-8 text-xs">
+    <div class="rebate-strip flex items-start gap-2 rounded-lg px-3 py-1.5 xl:items-center">
+      <div class="flex min-w-0 flex-1 flex-col gap-2 xl:flex-row xl:flex-wrap xl:items-center xl:justify-between">
+        <div class="hidden items-center gap-2 xl:flex">
+          <Gift :size="14" class="text-[var(--ds-color-brand)]" aria-hidden="true" />
+          <span v-if="editionState.venue !== 'okx'">{{ t('dash.firstRun.public.rebateBadge') }}</span>
           <span class="text-[var(--ink-1)]">{{ introText }}</span>
         </div>
-        <button type="button" class="flex items-center gap-2 text-left md:hidden"
+        <button type="button" class="flex min-h-8 w-full cursor-pointer items-center gap-2 text-left xl:hidden"
           :aria-expanded="expanded" :aria-controls="visible && expanded ? 'public-links' : undefined" @click="expanded = !expanded">
-          <span class="badge badge-accent inline-flex shrink-0 items-center gap-1">
-            <Gift :size="12" aria-hidden="true" />
-            <span>{{ t('dash.firstRun.public.rebateBadge') }}</span>
-          </span>
-          <span class="text-[var(--ink-1)]">{{ introText }}</span>
+          <Gift :size="14" class="text-[var(--ds-color-brand)]" aria-hidden="true" />
+          <span>{{ t('dash.firstRun.public.rebateBadge') }}</span>
           <ChevronDown :size="16" class="shrink-0" :class="{ 'rotate-180': expanded }" aria-hidden="true" />
         </button>
-        <div id="public-links" class="flex-wrap items-center gap-3 md:flex" :class="expanded ? 'flex' : 'hidden'">
+        <div id="public-links" class="flex-wrap items-center gap-3 xl:flex" :class="expanded ? 'flex' : 'hidden'">
+          <span class="w-full xl:hidden">{{ introText }}</span>
           <button type="button" class="btn btn-primary btn-sm" @click="openRebateModal">
             {{ t('dash.firstRun.public.rebateCta') }}
           </button>
@@ -81,9 +77,16 @@ function dismiss() {
           </a>
         </div>
       </div>
-      <button type="button" class="btn btn-quiet btn-icon btn-sm" :aria-label="t('common.close')" @click="dismiss">
+      <button type="button" class="btn btn-quiet btn-icon btn-sm self-center" :aria-label="t('common.close')" @click="dismiss">
         <X :size="16" aria-hidden="true" />
       </button>
     </div>
   </aside>
 </template>
+
+<style scoped>
+.rebate-strip {
+  background: var(--ds-panel-image), var(--surface-1);
+  border: 1px solid var(--line-2);
+}
+</style>

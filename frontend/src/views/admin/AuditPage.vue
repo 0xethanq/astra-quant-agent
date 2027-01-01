@@ -234,8 +234,6 @@ onMounted(load)
             </span>
           </button>
         </div>
-
-        <p class="au-hint">{{ t('admin.audit.rowHint') }}</p>
       </section>
     </template>
 
@@ -390,12 +388,6 @@ onMounted(load)
   font-size: var(--text-xs);
   color: var(--ds-color-text-placeholder);
   min-width: 0;
-}
-.au-hint {
-  padding: var(--ds-space-3) var(--ds-space-4);
-  border-top: 1px solid var(--ds-color-border-default);
-  font-size: var(--text-xs);
-  color: var(--ds-color-text-placeholder);
 }
 
 @media (max-width: 1100px) {

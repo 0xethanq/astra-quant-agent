@@ -2,8 +2,8 @@
 export const zhDashFirstRun = {
   public: {
     rebateBadge: '20% 返佣',
-    intro: '交易所官方返佣通道 · OKX / Binance / Gate 20% · Bitget 15% 手续费自动返现，支持老用户绑定',
-    introVenue: '{venue} 官方返佣通道 · 注册或绑定享 20% 永久手续费自动返现',
+    intro: 'OKX / Binance / Gate 20% · Bitget 15%',
+    introVenue: '{venue} · 注册或绑定账户',
     rebateCta: '领取返佣',
     rebateGuide: '返佣攻略',
     share: '复制链接',
@@ -14,6 +14,8 @@ export const zhDashFirstRun = {
   titleVenue: '连接 {venue} 账户',
   badge: '未就绪',
   lead: '尚未获取到账户数据。请按以下 4 步完成连接。',
+  compactLead: '可先浏览下方行情，或通过 3 步向导配置交易所、模型与初始本金。',
+  detailsToggle: '手动接入步骤与文档',
   steps: [
     '准备 OKX 账户（可通过下方通道注册）。',
     '创建 OKX API Key（勾选读取与交易），记录 Key / Secret / Passphrase。',

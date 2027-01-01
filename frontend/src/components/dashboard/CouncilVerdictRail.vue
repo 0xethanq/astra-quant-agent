@@ -77,7 +77,7 @@ const signals = computed(() => {
         <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)] truncate">
           {{ t('dash.matrix.councilRail.title') }}
         </h2>
-        <span v-if="latestCycle" class="text-4xs font-mono text-[var(--ink-3)] shrink-0 whitespace-nowrap">
+        <span v-if="latestCycle" class="badge font-mono shrink-0 whitespace-nowrap">
           {{ cycleHm }}
         </span>
       </div>

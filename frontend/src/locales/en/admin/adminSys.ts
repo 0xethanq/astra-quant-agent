@@ -10,7 +10,6 @@ export const enAdminAdminSys = {
     newPassword: 'New password (at least 12 characters)',
     updating: 'Updating…',
     submit: 'Confirm change',
-    superadminHint: 'Reset other administrators’ passwords in the account list below.',
   },
   users: {
     title: 'Administrator accounts & permissions',

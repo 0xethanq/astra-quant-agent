@@ -242,10 +242,7 @@ onMounted(() => {
 
     <!-- Section 2: Locally Imported .astra Assets -->
     <section class="card sp-panel">
-      <div>
-        <h2>{{ t('admin.strategy.plazaLocalTitle') }}</h2>
-        <p class="sp-muted">{{ t('admin.strategy.plazaLocalDesc') }}</p>
-      </div>
+      <h2>{{ t('admin.strategy.plazaLocalTitle') }}</h2>
       <div v-if="importedVersions.length" class="sp-list">
         <article v-for="ver in importedVersions" :key="ver.id" class="sp-card">
           <div class="sp-card-head">

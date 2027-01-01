@@ -451,7 +451,7 @@ onMounted(() => {
         <ShareLink :path="HUB_TAB_PATHS[currentHubTab]" />
         <button
           type="button"
-          class="btn btn-ghost btn-sm"
+          class="btn btn-quiet btn-icon" :aria-label="t('common.refresh')" :title="t('common.refresh')"
           v-if="currentHubTab !== 'audit'"
           :disabled="logLoading || issuesLoading || decisionsLoading"
           @click="handleRefresh"
@@ -460,7 +460,6 @@ onMounted(() => {
             :size="14"
             :class="(logLoading || issuesLoading || decisionsLoading) && 'animate-spin shrink-0'"
           />
-          <span>{{ t('common.refresh') }}</span>
         </button>
       </template>
     </PageHeader>

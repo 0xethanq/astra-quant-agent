@@ -8,10 +8,11 @@
   border: 1px solid var(--ds-color-border-subtle);
   border-radius: var(--r-card);
   box-shadow: var(--ds-shadow-card);
-  transition: border-color var(--dur-fast) var(--ease-out);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
 .card:hover {
   border-color: var(--ds-color-border-hover);
+  box-shadow: var(--ds-shadow-card-hover);
 }
 .card,
 .dsh-card {
@@ -123,29 +124,31 @@
 
 .btn-primary {
   background-color: var(--ds-btn-primary-bg);
-  border-color: var(--ds-btn-primary-bg);
+  background-image: var(--ds-btn-primary-sheen);
+  border-color: transparent;
   color: var(--ds-btn-primary-text);
   font-weight: 600;
-  box-shadow: none;
+  box-shadow: var(--ds-shadow-btn-primary);
 }
 .btn-primary:hover:not(:disabled) {
   background-color: var(--ds-btn-primary-hover-bg);
-  border-color: var(--ds-btn-primary-hover-bg);
+  background-image: var(--ds-btn-primary-sheen);
+  border-color: transparent;
   color: var(--ds-btn-primary-text);
-  box-shadow: none;
+  box-shadow: var(--ds-shadow-btn-primary);
 }
 
 .btn-ghost {
   background-color: var(--ds-btn-secondary-bg);
   border-color: var(--ds-btn-secondary-border);
   color: var(--ds-btn-secondary-text);
-  box-shadow: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 .btn-ghost:hover:not(:disabled) {
   background-color: var(--ds-btn-secondary-hover-bg);
   border-color: var(--ds-btn-secondary-hover-border);
   color: var(--ds-color-text-primary);
-  box-shadow: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .btn-quiet {
@@ -205,6 +208,15 @@
   width: var(--h-sm);
 }
 
+@media (max-width: 767px) {
+  .wb-content .btn:not(.btn-icon),
+  .card .btn:not(.btn-icon) {
+    min-height: 40px;
+    height: auto;
+    padding-block: 8px;
+  }
+}
+
 /* 3. 表单控件 */
 .field,
 .input,
@@ -216,11 +228,12 @@ textarea.input {
   background-color: var(--ds-color-bg-input);
   border: 1px solid var(--ds-color-border-default);
   border-radius: var(--r-ctl);
+  box-shadow: var(--ds-shadow-input);
   font-family: var(--ds-font-body);
   font-size: var(--text-xs);
   color: var(--ds-color-text-primary);
   outline: none;
-  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
 /* textarea 覆盖单行 .field 的定高 */
 textarea.field,
@@ -243,12 +256,12 @@ textarea.input {
 .input:focus {
   background-color: var(--ds-color-bg-input);
   border-color: var(--ds-color-border-input-focus);
-  box-shadow: 0 0 0 3px var(--astra-brand-bg);
+  box-shadow: inset 0 0 0 1px var(--ds-color-border-input-focus);
 }
 /* 无边框内嵌 input 的外层焦点环 */
 .focus-ring:focus-within {
   border-color: var(--ds-color-border-input-focus);
-  box-shadow: 0 0 0 3px var(--astra-brand-bg);
+  box-shadow: inset 0 0 0 1px var(--ds-color-border-input-focus);
 }
 .field:disabled,
 .input:disabled {
@@ -262,9 +275,9 @@ textarea.input {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 22px;
-  padding: 0 var(--ds-space-2);
-  border-radius: var(--r-xs);
+  height: 24px;
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-pill);
   border: 0;
   background-color: var(--ds-color-bg-surface-2);
   color: var(--ds-color-text-description);
@@ -331,9 +344,9 @@ textarea.input {
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
-  padding: 2px;
+  padding: 4px;
   background-color: var(--ds-color-bg-surface-2);
-  border: 1px solid transparent;
+  border: 1px solid var(--ds-color-border-subtle);
   border-radius: var(--r-ctl);
   user-select: none;
 }
@@ -376,7 +389,7 @@ textarea.input {
   background-color: var(--ds-color-bg-surface-card);
   color: var(--ds-color-text-primary);
   border-color: var(--ds-color-border-default);
-  box-shadow: none;
+  box-shadow: var(--ds-shadow-seg-active);
   font-weight: 600;
 }
 .seg-lg button {
@@ -393,14 +406,14 @@ textarea.input {
   text-align: left;
 }
 .table th {
-  background-color: transparent;
+  background-color: var(--ds-color-bg-surface-inset);
   color: var(--ds-color-text-placeholder);
   font-size: var(--text-3xs);
   font-weight: 500;
   letter-spacing: var(--track-body);
   line-height: var(--leading-dense);
   padding: var(--ds-space-3) var(--ds-space-4);
-  border-bottom: 1px solid var(--ds-color-border-secondary);
+  border-bottom: 1px solid var(--ds-color-border-default);
   white-space: nowrap;
 }
 .table td {
@@ -769,6 +782,7 @@ textarea.input {
   height: 18px;
   border-radius: var(--r-pill);
   background-color: var(--ds-color-text-placeholder);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
   transform: translateY(-50%);
   transition: left var(--dur-fast) var(--ease-out),
     background-color var(--dur-fast) var(--ease-out);
@@ -881,7 +895,7 @@ textarea.input {
 }
 .skip-link:focus-visible {
   transform: translateY(0);
-  outline: 2px solid var(--ds-color-brand);
+  outline: 2px solid var(--ds-color-border-input-focus);
   outline-offset: 2px;
 }
 
@@ -890,7 +904,7 @@ textarea.input {
   cursor: pointer;
 }
 .clickable:focus-visible {
-  outline: 2px solid var(--ds-color-brand);
+  outline: 2px solid var(--ds-color-border-input-focus);
   outline-offset: -2px;
   border-radius: var(--r-xs);
 }
@@ -916,7 +930,7 @@ textarea.input {
 }
 
 .sort-btn:focus-visible {
-  outline: 2px solid var(--ds-color-brand);
+  outline: 2px solid var(--ds-color-border-input-focus);
   outline-offset: 2px;
   border-radius: var(--r-xs);
 }

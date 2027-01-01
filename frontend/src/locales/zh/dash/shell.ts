@@ -75,7 +75,6 @@ export const zhShell = {
     aria: '决策记录与日志面板',
     closeAria: '关闭面板',
     streamTitle: '决策与日志',
-    streamDesc: 'AI 决策与运行日志',
     decisionFlow: 'AI 决策',
     liveLog: '运行日志',
     confidence: '置信度',

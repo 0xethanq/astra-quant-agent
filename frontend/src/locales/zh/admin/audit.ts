@@ -7,7 +7,6 @@ export const zhAdminAudit = {
   searchPlaceholder: "搜索操作、账号或详情",
   refresh: "刷新",
   entries: "条",
-  rowHint: "点击查看详情",
   colTimestamp: "时间",
   colAction: "操作",
   colStatus: "结果",

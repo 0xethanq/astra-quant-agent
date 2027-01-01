@@ -685,7 +685,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="workbench">
+  <div class="workbench" :class="{ 'is-research': sectionMode === 'research' }">
     <section v-if="!state && loadError" class="card workshop-panel" role="alert">
       <p>{{ t('admin.strategy.actionFailed', undefined, { msg: loadError }) }}</p>
       <div class="workshop-actions">
@@ -708,7 +708,7 @@ onUnmounted(() => {
           <p v-if="active?.hypothesis" class="workshop-muted">{{ active.hypothesis }}</p>
         </div>
         <div class="workshop-hero-actions">
-          <a v-if="showResearchSections" href="#strategy-replay" class="btn btn-ghost btn-sm">{{ t('admin.strategy.workbenchBacktest') }}</a>
+          <a v-if="showResearchSections && sectionMode !== 'research'" href="#strategy-replay" class="btn btn-ghost btn-sm">{{ t('admin.strategy.workbenchBacktest') }}</a>
           <a v-if="showResearchSections" href="#strategy-shadow" class="btn btn-ghost btn-sm">{{ t('admin.strategy.workbenchShadowTitle') }}</a>
           <RouterLink v-if="chosen" class="btn btn-ghost btn-sm"
             :to="{ path: '/admin/agent', query: { prompt: t('admin.strategy.hubResearchDraft', undefined, { id: chosen.id }) } }">
@@ -990,10 +990,7 @@ onUnmounted(() => {
 
     <!-- Account Risk Overrides -->
     <section v-if="accountRiskState && showResearchSections" class="card workshop-panel">
-      <div>
-        <h2>{{ t('admin.strategy.workbenchAccountRiskTitle', undefined, { scope: accountRiskState.account_scope }) }}</h2>
-        <p class="workshop-muted">{{ t('admin.strategy.workbenchAccountRiskDesc') }}</p>
-      </div>
+      <h2>{{ t('admin.strategy.workbenchAccountRiskTitle', undefined, { scope: accountRiskState.account_scope }) }}</h2>
       <div v-if="hasAccountRiskRows" class="workshop-table">
         <table class="table" :aria-label="t('admin.strategy.workbenchAccountRiskTitle', undefined, { scope: accountRiskState.account_scope })">
           <thead>
@@ -1038,11 +1035,20 @@ onUnmounted(() => {
     </section>
 
     <!-- Backtest & Attribution -->
-    <section id="strategy-replay" class="card workshop-panel">
+    <section id="strategy-replay" class="card workshop-panel workshop-replay-section">
       <h2>{{ t('admin.strategy.workbenchBacktest') }}</h2>
-      <p v-if="chosen" class="mono">{{ chosen.name }} · {{ chosen.id }}</p>
+      <p v-if="chosen" class="mono workshop-chosen-line">{{ chosen.name }} · {{ chosen.id }}</p>
       <p>{{ t('admin.strategy.workbenchReplayNotice') }}</p>
       <form v-if="isSuperadmin" class="workshop-fields" @submit.prevent="startReplay">
+        <label v-if="sectionMode === 'research'" class="workshop-field workshop-wide">
+          {{ t('admin.strategy.workbenchVersion') }}
+          <select v-model="selected" class="field" :aria-label="t('admin.strategy.workbenchVersion')">
+            <option value="">{{ t('admin.strategy.workbenchSelect') }}</option>
+            <option v-for="version in visibleVersionOptions" :key="version.id" :value="version.id">
+              {{ formatVersionOption(version) }}
+            </option>
+          </select>
+        </label>
         <label class="workshop-field">
           {{ t('admin.strategy.workbenchCompare') }}
           <select v-model="compare" class="field" :disabled="replayNews === 'compare'" :aria-label="t('admin.strategy.workbenchCompare')">
@@ -1406,7 +1412,6 @@ onUnmounted(() => {
       <div class="workshop-actions">
         <h2>{{ t('admin.strategy.workbenchGradTitle') }}</h2>
       </div>
-      <p class="workshop-muted">{{ t('admin.strategy.workbenchGradDesc') }}</p>
       <div v-if="graduation?.features?.length" class="workshop-table">
         <table class="table" :aria-label="t('admin.strategy.workbenchGradTitle')">
           <thead>
@@ -1558,15 +1563,35 @@ onUnmounted(() => {
 <style scoped>
 .workbench, .workshop-panel, .workshop-field, .workshop-history {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ds-space-3);
+  min-width: 0;
+  max-width: 100%;
+}
+.workbench.is-research .workshop-replay-section {
+  order: -1;
 }
 .workshop-panel {
   padding: var(--ds-space-4);
+}
+.workshop-panel .field,
+.workshop-panel select.field,
+.workshop-panel input.field {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+}
+.workshop-chosen-line {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--ds-color-text-description);
+  overflow-wrap: anywhere;
 }
 .workshop-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   gap: var(--ds-space-4);
+  min-width: 0;
 }
 .workshop-wide {
   grid-column: 1 / -1;
@@ -1577,11 +1602,13 @@ onUnmounted(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--ds-space-3);
+  min-width: 0;
 }
 .workshop-hero-main {
   display: grid;
   gap: .35rem;
   min-width: 0;
+  max-width: 100%;
 }
 .workshop-eyebrow {
   display: flex;
@@ -1595,6 +1622,7 @@ onUnmounted(() => {
   margin: 0;
   font-size: 1.125rem;
   line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 .workshop-hero-actions {
   display: flex;
@@ -1609,14 +1637,27 @@ onUnmounted(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: .45rem;
+  min-width: 0;
+}
+.workshop-meta-row .badge,
+.workshop-source-row .badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  padding-block: 3px;
+  line-height: 1.35;
 }
 .workshop-selector-box {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ds-space-2);
   padding: var(--ds-space-3);
   border: 1px solid var(--ds-color-border-subtle);
   border-radius: var(--r-ctl);
   background: var(--surface-1);
+  min-width: 0;
+  max-width: 100%;
 }
 .workshop-selector-head {
   display: flex;

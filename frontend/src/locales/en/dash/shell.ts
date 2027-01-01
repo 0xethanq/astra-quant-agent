@@ -74,7 +74,6 @@ export const enShell = {
     aria: 'Decisions and logs panel',
     closeAria: 'Close panel',
     streamTitle: 'Decisions & Logs',
-    streamDesc: 'AI Decisions & Logs',
     decisionFlow: 'AI Decisions',
     liveLog: 'Logs',
     confidence: 'Confidence',

@@ -1,6 +1,5 @@
 export const enEvolution = {
   title: 'Strategy Review',
-  desc: 'Periodically reviews closed trades and updates rules',
   hud: {
     at: 'Last review',
     sample: 'Trades reviewed',

@@ -1,9 +1,9 @@
 /* 后台工作台布局与控件覆盖 (.wb) */
 
 .wb .card-head {
-  background-color: transparent;
+  background: var(--ds-panel-image), var(--surface-1);
   padding: var(--ds-space-3) var(--ds-space-4);
-  border-bottom: 0;
+  border-bottom: 1px solid var(--ds-color-border-subtle);
   min-height: 44px;
 }
 
@@ -111,9 +111,10 @@
 .wb .band {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   padding-block: var(--ds-space-1);
-  background: var(--surface-2);
-  border: 0;
-  box-shadow: none;
+  background: var(--ds-panel-image), var(--surface-1);
+  border: 1px solid var(--ds-color-border-subtle);
+  border-radius: var(--r-card);
+  box-shadow: var(--ds-shadow-card);
 }
 @media (min-width: 1100px) {
   .wb .band { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -123,7 +124,13 @@
   padding: var(--ds-space-3) var(--ds-space-4);
   overflow-wrap: anywhere;
 }
+@media (min-width: 1100px) {
+  .wb .band .fact + .fact {
+    border-left: 1px solid var(--ds-color-border-subtle);
+  }
+}
 .wb .band .fact-label { color: var(--ink-2); }
+.wb .fact-label > svg { color: var(--brand); }
 @media (max-width: 639px) {
   .wb .band .fact { padding: var(--ds-space-2) var(--ds-space-3); }
   .wb .band .fact-value { font-size: var(--text-base); }

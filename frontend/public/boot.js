@@ -7,7 +7,7 @@
     d.classList.toggle('dark', t !== 'light');
     d.style.colorScheme = t;
     var m = document.querySelector('meta[name="theme-color"]');
-    if (m) m.setAttribute('content', t === 'light' ? '#ffffff' : '#0a0a0b');
+    if (m) m.setAttribute('content', t === 'light' ? '#ffffff' : '#0d0d0d');
     if (localStorage.getItem('astra_cvd') === '1') d.setAttribute('data-cvd', 'true');
   } catch (e) {}
 
@@ -23,17 +23,6 @@
       window.__ASTRA_PREFETCH__ = prefetch;
     }
   } catch (e) {}
-
-  var gfonts = document.getElementById('astra-gfonts');
-  if (gfonts) {
-    if (gfonts.sheet) {
-      gfonts.media = 'all';
-    } else {
-      gfonts.addEventListener('load', function () {
-        gfonts.media = 'all';
-      });
-    }
-  }
 
   document.addEventListener('error', function (ev) {
     var el = ev.target;

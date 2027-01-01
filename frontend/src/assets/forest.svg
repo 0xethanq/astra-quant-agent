@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 144" fill="none" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="veil" x1=".4" y1=".1" x2=".67" y2=".94">
+      <stop stop-color="#90fbe0" stop-opacity="0"/><stop offset=".81" stop-color="#60f3c7" stop-opacity=".55"/><stop offset="1" stop-color="#adfff3" stop-opacity=".9"/>
+    </linearGradient>
+    <path id="fir" d="M0 0-7 20l3-1-8 19 5-2-10 19h34L7 36l5 2-8-19 3 1Z"/>
+    <pattern id="grove" width="39" height="54" patternUnits="userSpaceOnUse">
+      <use href="#fir" x="14" y="3" fill="#153c50"/><use href="#fir" x="34" y="16" fill="#174859"/>
+    </pattern>
+    <pattern id="snow" width="83" height="65" patternUnits="userSpaceOnUse" fill="white">
+      <circle cx="12" cy="18" r="1"/><circle cx="44" cy="49" r=".6"/><circle cx="76" cy="33" r="1"/>
+      <circle cx="3" cy="63" r=".8"/><circle cx="63" cy="6" r=".6"/><circle cx="32" cy="59" r="1"/>
+    </pattern>
+  </defs>
+  <path d="M6 117C206-60 335 116 532-27H10Z" fill="url(#veil)"/>
+  <path d="M140 102C323-3 427 112 614-24H88Z" fill="url(#veil)" opacity=".78"/>
+  <path d="M105 108 193 67l47 18 57-31 35 23 53-40 28 27 10-3 36 22 58-37 35 22 48-24v100H105Z" fill="#39728b"/>
+  <path d="m332 77 53-40 28 27 10-3 20 16-22-10-7 6-27-28 8 21-11-11-6 10-2-8Z" fill="#baf8ef"/>
+  <path d="M0 110q118-18 244-22t184 3q90 14 172-24v77H0Z" fill="#226072"/>
+  <path fill="url(#grove)" d="M0 68h600v40H0z"/>
+  <path fill="#153c50" d="M0 106h600v38H0z"/>
+  <path d="M90 144q170-64 336-30t174-14v44Z" fill="#82c3d5"/>
+  <path d="M315 86h48v23h-48Z" fill="#402e3f"/>
+  <path d="M346 86 361 67l18 20v24l-33-2Z" fill="#873e39"/>
+  <path d="m304 88 15-22h43l-16 22Z" fill="#acd9ec"/>
+  <path d="m342 89 19-23 22 22M307 87h37" stroke="#e5ffff" stroke-width="4" stroke-linecap="round"/>
+  <path d="M318 92h8v9h-8zm13 0h8v9h-8zm26-5h7v6h-7zm0 10h8v12h-8z" fill="#ffce65"/>
+  <path d="M325 72V60h6v12Z" fill="#25324b"/>
+  <path d="M327 56q-2-10-16-14t-20-14" stroke="#e7fffc" stroke-width="4" opacity=".43" stroke-linecap="round"/>
+  <g fill="#0d2b3f"><use href="#fir" transform="translate(287 39) scale(1.55)"/><use href="#fir" x="309" y="69"/><use href="#fir" x="268" y="62"/><use href="#fir" x="396" y="58"/><use href="#fir" transform="translate(594 19) scale(2.2)"/></g>
+  <path d="M0 144q90-61 317-21t283-18v39Z" fill="#25506f"/>
+  <path d="M340 144q169-45 260-24v24Z" fill="#11263c"/>
+  <path fill="url(#snow)" opacity=".75" d="M0 0h600v144H0z"/>
+</svg>

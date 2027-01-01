@@ -75,11 +75,6 @@ const store = useDashboardStore()
 const { theme, cvd } = useTheme()
 const isDark = computed(() => theme.value === 'dark')
 
-function legendRule(): 'always' {
-  // 指标数值（VWAP、MA、VOL 等）常驻显示，满足量化操盘随时观察要求
-  return 'always'
-}
-
 /* P1: resolve design-token value at render time — chart follows theme & CVD switches */
 function tok(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#888888'
@@ -315,8 +310,10 @@ let slOverlayId: string | null = null
 // 止盈线按数组记录以便切换标的或档位变更时批量清除
 let tpOverlayIds: string[] = []
 
+let lastMobile = typeof window !== 'undefined' && window.innerWidth < 640
 function getChartStyles(): any {
-  return chartStyles(legendRule, tok)
+  // 窄屏多行 OHLC 会盖住保护价线，随十字光标展示，指标读数仍常驻。
+  return chartStyles(lastMobile, tok)
 }
 
 // 统一根据 activeIndicators 渲染与挂载指标
@@ -654,7 +651,6 @@ watch(isEn, (en) => {
 })
 
 /* re-apply legend rule only when crossing the mobile breakpoint (cheap) */
-let lastMobile = typeof window !== 'undefined' && window.innerWidth < 640
 function onLegendBreakpoint() {
   const m = window.innerWidth < 640
   if (m !== lastMobile) {
@@ -843,6 +839,7 @@ onBeforeUnmount(() => {
           <button type="button"
             ref="symbolTrigger"
             class="flex h-8 cursor-pointer items-center gap-1.5 rounded border-0 bg-[var(--surface-2)] px-1.5 sm:px-3 transition-colors hover:bg-[var(--surface-3)]"
+            :aria-label="currentSymbol + '/USDT'"
             :aria-expanded="symbolMenu"
             aria-haspopup="listbox"
             :aria-controls="symbolMenu ? symbolMenuId : undefined"
@@ -850,7 +847,7 @@ onBeforeUnmount(() => {
           >
             <CryptoLogo :symbol="currentSymbol" :size="16" eager />
             <span class="text-xs font-bold" style="color: var(--ink-strong)">{{ currentSymbol }}</span>
-            <span class="text-3xs" style="color: var(--ink-3)">/USDT</span>
+            <span class="text-3xs max-[370px]:hidden" style="color: var(--ink-3)">/USDT</span>
             <ChevronDown class="h-3 w-3 transition-transform" :class="symbolMenu && 'rotate-180'" style="color: var(--ink-2)" />
           </button>
           <Transition name="pop">
@@ -952,7 +949,7 @@ onBeforeUnmount(() => {
                     class="flex cursor-pointer items-center justify-between rounded-md border px-2 py-1.5 text-xs font-semibold transition-colors"
                     :class="
                       activeIndicators[ind.key]
-                        ? 'bg-[var(--accent-bg)] border-[var(--accent-line)] text-[var(--ink-1)]'
+                        ? 'bg-[var(--surface-2)] border-[var(--ds-color-border-input-focus)] text-[var(--ink-1)]'
                         : 'bg-[var(--surface-1)] border-[var(--line-1)] text-[var(--ink-2)] hover:bg-[var(--surface-3)] hover:text-[var(--ink-1)]'
                     "
                     @click="toggleIndicatorKey(ind.key)"
@@ -972,7 +969,7 @@ onBeforeUnmount(() => {
                     class="flex cursor-pointer items-center justify-between rounded-md border px-2 py-1.5 text-xs font-semibold transition-colors"
                     :class="
                       activeIndicators[ind.key]
-                        ? 'bg-[var(--accent-bg)] border-[var(--accent-line)] text-[var(--ink-1)]'
+                        ? 'bg-[var(--surface-2)] border-[var(--ds-color-border-input-focus)] text-[var(--ink-1)]'
                         : 'bg-[var(--surface-1)] border-[var(--line-1)] text-[var(--ink-2)] hover:bg-[var(--surface-3)] hover:text-[var(--ink-1)]'
                     "
                     @click="toggleIndicatorKey(ind.key)"
@@ -1039,6 +1036,7 @@ onBeforeUnmount(() => {
         <svg class="chart-watermark-logo" viewBox="0 0 64 64" width="156" height="156" fill="none">
           <path d="M29 12H35L51 52H42.5L32 25.5L21.5 52H13L29 12Z" fill="currentColor" />
           <path d="M14.5 41.5L47.5 27.5L49.5 32.5L16.5 46.5L14.5 41.5Z" class="chart-watermark-accent" />
+          <path d="M51 11L52.2 14L55 15.2L52.2 16.4L51 19.4L49.8 16.4L47 15.2L49.8 14L51 11Z" class="chart-watermark-spark" />
         </svg>
         <span class="chart-watermark-name">
           {{ APP_NAME }}
@@ -1176,6 +1174,10 @@ onBeforeUnmount(() => {
 }
 .chart-watermark-accent {
   fill: var(--ds-color-brand);
+}
+.chart-watermark-spark {
+  fill: var(--ds-color-spark);
+  opacity: 0.85;
 }
 .chart-watermark-name {
   margin-top: var(--sp-5);
@@ -1315,5 +1317,8 @@ onBeforeUnmount(() => {
 @media (max-width: 639px) {
   .chart-toolbar :deep(.seg-tab) { padding-inline: var(--ds-space-2); }
   .chart-toolbar .btn-sm { padding-inline: var(--ds-space-2); }
+}
+@media (max-width: 370px) {
+  .chart-toolbar :deep(.seg-tab), .chart-toolbar .btn-sm { padding-inline: var(--sp-2); }
 }
 </style>

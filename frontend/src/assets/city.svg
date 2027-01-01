@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 144" fill="none" preserveAspectRatio="none">
+  <defs>
+    <pattern id="lights" width="24" height="14" patternUnits="userSpaceOnUse">
+      <path stroke="#9adfff" stroke-width="2" d="M1 3h3m4 0h2m6 0h3M8 10h3m5 0h3"/>
+      <path stroke="#ffda8d" stroke-width="2" d="M1 10h3m12-7h3"/>
+    </pattern>
+    <path id="towers" d="M172 108V79h37V66h14v24h15V54h24v43h23V76h13V48h6v-8h13v8h6v58h12V68h18v14h18V58h23v32h12V43h18v34h19v23h20V78h28v9h36V52h28v28h18V31h22v77Z"/>
+  </defs>
+  <circle cx="365" cy="42" r="31" fill="#c8f4ff" opacity=".12"/>
+  <circle cx="365" cy="42" r="21" fill="#ffebbe"/>
+  <path d="M0 108V70h100V49h26v40h52V67h27V54h10V40h11v40h45V49h13v29h45V55h13v41h28V72h25V57h39V39h23v22h41v20h71V50h31v58Z" fill="#4c79bf"/>
+  <use href="#towers" fill="#172e64"/>
+  <use href="#towers" fill="url(#lights)" opacity=".72"/>
+  <path d="M309 39V20m101 28V32m-107 21v27m115-28v17" stroke="#b4e7ff" stroke-width="2"/>
+  <path d="M0 104h600v40H0Z" fill="#183667"/>
+  <path d="M164 107h372m-262 7h61m10 5h75m-137 7h44m26 5h65m-142 6h44" stroke="#7ccaff" stroke-opacity=".61"/>
+  <path d="M359 110h31m-37 3h16m-3 9h24m-33 5h14m-21 8h9" stroke="#ffd694" stroke-width="2"/>
+  <path d="M110 6q148 35 172 75 30-47 164-67" stroke="#c7f6ff" stroke-dasharray="1 5"/>
+  <path d="m368 144 66-24 43-2 56-17 67-10v53Z" fill="#101e3f"/>
+  <path d="M236 27h8m-4-4v8m189-8h8m-4-4v8m119-4h8m-4-4v8" stroke="#fff1bb" stroke-width="2" stroke-linecap="round"/>
+</svg>

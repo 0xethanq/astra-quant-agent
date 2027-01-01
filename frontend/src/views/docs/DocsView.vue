@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FayBanner from '../../components/base/FayBanner.vue';
 import { usePublicLinks } from '../../composables/usePublicLinks';
 import PublicIntro from '../../components/dashboard/PublicIntro.vue';
 /**
@@ -155,10 +156,10 @@ const { publicHref, externalClick } = usePublicLinks();
         </button>
         <div class="flex items-center gap-2.5 min-w-0">
           <img src="/favicon.svg" alt="" class="h-8 w-8 sm:h-9 sm:w-9 rounded-lg shrink-0" />
-          <h1 class="font-bold text-base sm:text-lg tracking-[-0.02em] shrink-0 whitespace-nowrap text-[var(--ink-strong)]">
+          <span class="font-bold text-base sm:text-lg tracking-[-0.02em] truncate text-[var(--ink-strong)]">
             {{ APP_NAME }}
-          </h1>
-          <span class="hidden md:inline font-mono text-3xs text-[var(--ink-3)]">
+          </span>
+          <span class="hidden lg:inline font-mono text-3xs text-[var(--ink-3)]">
             {{ t('docs.versionSubtitle', undefined, { version: APP_VERSION }) }}
           </span>
         </div>
@@ -222,7 +223,7 @@ const { publicHref, externalClick } = usePublicLinks();
       >
         <div class="flex items-center justify-between mb-3 px-2">
           <div class="text-3xs font-bold uppercase tracking-wider text-[var(--ink-3)]">
-            {{ t('docs.tocBtn') }} (TOC)
+            {{ t('docs.toc') }}
           </div>
           <button type="button"
             @click="mobileMenuOpen = false"
@@ -241,7 +242,7 @@ const { publicHref, externalClick } = usePublicLinks();
             :aria-current="activeSection === s.id ? 'location' : undefined"
             class="w-full text-left px-3 py-2 rounded-md text-xs font-medium transition-colors flex items-center justify-between group cursor-pointer border"
             :style="activeSection === s.id
-              ? { backgroundColor: 'var(--surface-2)', color: 'var(--ink-strong)', borderColor: 'var(--line-2)', fontWeight: 'bold' }
+              ? { backgroundColor: 'var(--surface-2)', color: 'var(--ink-strong)', borderColor: 'var(--line-1)', fontWeight: 'bold' }
               : { backgroundColor: 'transparent', borderColor: 'transparent', color: 'var(--ink-2)' }"
           >
             <div class="flex items-center space-x-2.5 truncate" :title="s.title">
@@ -256,7 +257,10 @@ const { publicHref, externalClick } = usePublicLinks();
       <!-- Right Content Area -->
       <main class="min-w-0 flex-1 max-w-4xl space-y-10 pb-24">
         <!-- Chapter 01 -->
-        <section id="overview" class="space-y-4 pt-2 scroll-mt-24">
+        <section id="overview" class="space-y-4 scroll-mt-24">
+          <FayBanner scene="alpine">
+            <h1>{{ t('docs.title') }}</h1>
+          </FayBanner>
           <div class="flex items-center space-x-2">
             <span class="dsh-pill font-mono font-bold text-3xs">01</span>
             <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-strong)]">{{ t('docs.c1.heading') }}</h2>

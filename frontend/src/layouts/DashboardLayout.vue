@@ -69,7 +69,7 @@ onUnmounted(() => {
       <!-- 顶栏一体化导航条 -->
       <TopBar />
       <div class="min-w-0">
-        <PublicIntro />
+        <PublicIntro v-if="notice !== 'setup'" />
 
         <main
           id="main-content"
@@ -77,15 +77,26 @@ onUnmounted(() => {
           class="flex-1 min-w-0 overflow-x-clip outline-none"
         >
           <div class="mx-auto w-full desk-content max-w-[1600px] px-4 sm:px-6 2xl:px-8 pt-3 sm:pt-5 md:pb-14">
-            <FirstRunGuide v-if="notice === 'setup'" />
-            <div v-else-if="notice" role="status" class="mb-4 flex flex-wrap items-center gap-2 rounded-lg bg-[var(--warn-bg)] p-3 text-[var(--warn)]">
+            <FirstRunGuide v-if="notice === 'setup' && activeTab === 'home'" />
+            <div
+              v-else-if="notice === 'setup' && activeTab !== 'news'"
+              role="status"
+              class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
+              style="border-color: var(--warn-line); background-color: var(--warn-bg); color: var(--warn)"
+            >
+              <span>{{ t('dash.firstRun.compactLead') }}</span>
+              <RouterLink to="/admin/account#exchange-credentials" class="btn btn-ghost btn-sm">
+                {{ t('dash.firstRun.ctaAccount') }}
+              </RouterLink>
+            </div>
+            <div v-else-if="notice && notice !== 'setup'" role="status" class="mb-4 flex flex-wrap items-center gap-2 rounded-lg bg-[var(--warn-bg)] p-3 text-[var(--warn)]">
               <span v-if="notice === 'credentials'">{{ t('nav.workspace.credentialsUnavailable') }}</span>
               <span v-else-if="notice === 'offline'">{{ t('nav.workspace.accountOffline') }}</span>
               <span v-else>{{ t('nav.workspace.stale') }}</span>
               <span v-if="store.lastSuccessAt">
                 {{ t('nav.workspace.lastSuccess', undefined, { time: fmtDateTime(store.lastSuccessAt, activeTz) }) }}
               </span>
-              <RouterLink v-if="notice === 'credentials'" to="/admin/account" class="btn btn-quiet btn-sm">
+              <RouterLink v-if="notice === 'credentials'" to="/admin/account#exchange-credentials" class="btn btn-quiet btn-sm">
                 {{ t('nav.workspace.checkAccount') }}
               </RouterLink>
               <button type="button" class="btn btn-quiet btn-sm" :disabled="store.loading" @click="store.fetchDashboard()">
@@ -122,12 +133,24 @@ onUnmounted(() => {
   .desk-content :deep(.desk-page) { animation: astra-fade-in var(--dur-base) var(--ease-out); }
 }
 .desk-content :deep(.desk-heading) {
-  margin-bottom: var(--ds-space-5);
-  row-gap: var(--ds-space-3);
+  margin-block: var(--ds-space-3) var(--ds-space-4);
+  row-gap: var(--ds-space-2);
+  flex-wrap: wrap;
+}
+.desk-content :deep(.desk-summary) {
+  background: var(--ds-panel-image), var(--surface-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-card);
+  padding: var(--ds-space-4);
+}
+.desk-content :deep(.desk-summary .stat-label) {
+  justify-content: flex-start;
+}
+.desk-content :deep(.desk-summary .stat-label > span) {
+  color: var(--ink-2);
 }
 @media (max-width: 767px) {
   .desk-content { padding-bottom: calc(var(--ds-space-8) + var(--ds-space-4) + env(safe-area-inset-bottom)); }
-  .desk-content :deep(.desk-heading) { margin-bottom: var(--ds-space-4); }
 }
 
 @media (min-width: 768px) {

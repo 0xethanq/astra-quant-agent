@@ -42,6 +42,14 @@ test('PageHeader renders actions inline on mobile while preserving desktop Telep
   assert.match(header, /<Teleport[^>]*\bdefer\b[^>]*to="#page-actions"/, 'Desktop Teleport to #page-actions must remain intact');
 });
 
+test('Mobile status badges wrap below the agent title and the compact history button retains its name', () => {
+  const layout = read('layouts/AdminLayout.vue');
+  const agent = read('views/admin/AgentConsolePage.vue');
+  assert.match(layout, /id="agent-toolbar" class="[^"]*min-w-max/);
+  assert.match(layout, /@media \(max-width: 767px\)\s*\{[\s\S]*?\.wb-status-group\s*\{[^}]*order: 1;[^}]*flex-basis: 100%;/);
+  assert.match(agent, /class="[^"]*ag-history-trigger"[^>]*:aria-label="t\('admin.agent.sessionsTitle'\)"/);
+});
+
 test('AgentConsolePage renders compact strategy summary and session panels as overlay drawers with modal focus', () => {
   const page = read('views/admin/AgentConsolePage.vue');
 
@@ -60,6 +68,19 @@ test('AgentConsolePage renders compact strategy summary and session panels as ov
     /@media\s*\(max-width:\s*1120px\)\s*\{[\s\S]*?\.ag-workspace\s*\{[^}]*overflow:\s*auto/,
     'Compact .ag-workspace must not create an outer scroll container around the chat stage',
   );
+});
+
+test('Chat history opens on demand without taking space from the conversation', () => {
+  const page = read('views/admin/AgentConsolePage.vue');
+  const history = read('views/admin/agent/AgentSessionDrawer.vue');
+  assert.match(page, /const showSessionsPanel = ref\(false\)/);
+  assert.doesNotMatch(page, /astra_agent_left_panel_open/);
+  assert.match(page, /<Teleport defer to="#page-actions">[\s\S]*?aria-haspopup="dialog"[\s\S]*?showSessionsPanel = true/);
+  assert.match(page, /id="ag-sessions-panel"[^>]*role="dialog"[^>]*aria-modal="true"/);
+  assert.match(page, /watch\(showSessionsPanel, \(val\) => \{\s*syncSessionsFocus\(val\)/);
+  assert.match(history, /v-if="sessions.length" class="ag-sess-search-wrap"/);
+  assert.match(history, /v-if="actionsId === sess.id" :id="actionsPanelId"/);
+  assert.doesNotMatch(history, /\.ag-sess-row:hover\s+\.ag-sess-row-ops/);
 });
 
 test('AgentStrategySidebar provides explicit close button and single-layer scroll in drawer mode', () => {

@@ -297,10 +297,7 @@ onMounted(() => {
       <!-- ══ 四大策略单元矩阵 ══ -->
       <section class="card">
         <header class="card-head">
-          <div>
-            <h2 class="card-title">{{ t('admin.policySnapshot.unitsTitle') }}</h2>
-            <p class="card-sub">{{ t('admin.policySnapshot.unitsDesc') }}</p>
-          </div>
+          <h2 class="card-title">{{ t('admin.policySnapshot.unitsTitle') }}</h2>
         </header>
 
         <div class="pol-units">

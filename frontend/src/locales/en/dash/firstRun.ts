@@ -2,8 +2,8 @@
 export const enDashFirstRun = {
   public: {
     rebateBadge: '20% Rebate',
-    intro: 'Official Exchange Rebates · OKX / Binance / Gate 20% · Bitget 15% lifetime fee cashback',
-    introVenue: 'Official {venue} Rebate Channel · Register or bind for 20% lifetime fee cashback',
+    intro: 'OKX / Binance / Gate 20% · Bitget 15%',
+    introVenue: '{venue} · Register or link an account',
     rebateCta: 'Claim Rebate',
     rebateGuide: 'Rebate Guide',
     share: 'Copy link',
@@ -14,6 +14,8 @@ export const enDashFirstRun = {
   titleVenue: 'Connect your {venue} account',
   badge: 'Not ready',
   lead: 'No account data yet. Follow these four steps to connect your account.',
+  compactLead: 'Browse live markets below, or use the 3-step wizard for exchange, model, and baseline setup.',
+  detailsToggle: 'Manual steps & resources',
   steps: [
     'Prepare an OKX account (sign-up links below).',
     'Create an OKX API key (Read + Trade) and save Key / Secret / Passphrase.',

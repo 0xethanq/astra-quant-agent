@@ -132,16 +132,11 @@ function actionBadgeClass(action: string) {
             <span class="flex h-7 w-7 items-center justify-center rounded border" style="background-color: var(--surface-2); border-color: var(--line-1)">
               <Activity class="h-4 w-4 text-[var(--accent)]" />
             </span>
-            <div>
-              <div class="flex items-center gap-2">
-                <h2 class="text-sm font-semibold tracking-tight" style="color: var(--ink-strong)">
-                  {{ t('dash.shell.panel.streamTitle') }}
-                </h2>
-                <span class="dsh-status-dot active" :title="t('dash.shell.nav.liveDot')" />
-              </div>
-              <p class="text-3xs" style="color: var(--ink-3)">
-                {{ t('dash.shell.panel.streamDesc') }}
-              </p>
+            <div class="flex items-center gap-2">
+              <h2 class="text-sm font-semibold tracking-tight" style="color: var(--ink-strong)">
+                {{ t('dash.shell.panel.streamTitle') }}
+              </h2>
+              <span class="dsh-status-dot active" :title="t('dash.shell.nav.liveDot')" />
             </div>
           </div>
 

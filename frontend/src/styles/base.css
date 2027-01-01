@@ -9,12 +9,12 @@
 
 html {
   scrollbar-gutter: stable;
-  background-color: var(--ds-color-bg-page, #0a0a0b);
+  background-color: var(--ds-color-bg-page, #0d0d0d);
 }
 
 body {
   margin: 0;
-  background-color: var(--ds-color-bg-page, #0a0a0b);
+  background-color: var(--ds-color-bg-page, #0d0d0d);
   color: var(--ds-color-text-secondary);
   font-family: var(--ds-font-body);
   font-size: var(--text-base);
@@ -93,14 +93,14 @@ pre,
 
 /* 键盘焦点轮廓 */
 :focus-visible {
-  outline: 2px solid var(--ds-color-brand);
+  outline: 2px solid var(--ds-color-border-input-focus);
   outline-offset: 2px;
   border-radius: var(--r-ctl);
 }
 
 ::selection {
-  background: var(--ds-color-brand);
-  color: #ffffff;
+  background: color-mix(in srgb, var(--ds-color-brand) 28%, transparent);
+  color: var(--ds-color-text-primary);
 }
 
 /* 滚动条 */

@@ -38,7 +38,6 @@ export const enAdminNotify = {
   webhookOn: 'Click to enable webhook notifications',
   webhookUrlLabel: 'URL (Discord / Slack / DingTalk / Lark / any generic JSON webhook)',
   categoriesTitle: 'Notification categories',
-  categoriesDesc: 'Choose which events trigger notifications.',
   catOpen: 'Position opened',
   catOpenDesc: 'Symbol, side, leverage, price, and SL/TP',
   catClosed: 'Position closed',

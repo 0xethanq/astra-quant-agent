@@ -79,11 +79,20 @@ function walk(dir, out = []) {
   return out;
 }
 
+// 资源路径中的扩展名不属于选择器。保留同一行前后的实际类名。
+function stripAssetUrls(css) {
+  return css.replace(/\burl\((?:"[^"]*"|'[^']*'|[^)])*\)/gi, '');
+}
+
+test('字体路径中的扩展名不算类，真实的同名选择器仍会被检查', () => {
+  assert.equal(stripAssetUrls(".icon { src: url('font.woff2'); } .woff2 {}"), '.icon { src: ; } .woff2 {}');
+});
+
 /** 全局样式表里定义的类名 → 定义处。 */
 export function definedClasses() {
   const map = new Map();
   for (const name of GLOBAL_SHEETS) {
-    const css = readFileSync(path.join(SRC, 'styles', name), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const css = stripAssetUrls(readFileSync(path.join(SRC, 'styles', name), 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '');
     css.split('\n').forEach((line, i) => {
       for (const m of line.matchAll(/\.([A-Za-z_][-\w]*)/g)) {
         if (!map.has(m[1])) map.set(m[1], `${name}:${i + 1}`);

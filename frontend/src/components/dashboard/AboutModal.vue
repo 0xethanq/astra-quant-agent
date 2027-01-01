@@ -64,11 +64,8 @@ const { publicHref, externalClick } = usePublicLinks();
   >
     <template #title>
       <div class="flex items-center gap-2.5">
-        <img src="/favicon.svg" class="h-8 w-8 rounded-lg" alt="" />
-        <div>
-          <p class="text-base font-bold leading-tight" style="color: var(--ink-strong)">{{ t('brand.name') }}</p>
-          <p class="text-xs" style="color: var(--ink-3)">{{ t('brand.tagline') }}</p>
-        </div>
+        <img src="../../assets/fay-wink.svg" class="size-12 rounded-full" alt="" />
+        <span>{{ t('brand.name') }}</span>
       </div>
     </template>
 

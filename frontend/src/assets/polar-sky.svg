@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 144" fill="none" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="sky" x2=".93" y2=".45">
+      <stop stop-color="#101e3b"/>
+      <stop offset=".5" stop-color="#1c4179"/>
+      <stop offset="1" stop-color="#498bd6"/>
+    </linearGradient>
+    <radialGradient id="dawn" cx=".74" cy=".83" r=".55">
+      <stop stop-color="#d0f6ff"/>
+      <stop offset=".45" stop-color="#7ecfff" stop-opacity=".8"/>
+      <stop offset="1" stop-color="#7ecfff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="aurora" x2=".2" y2="1">
+      <stop stop-color="#59efe7" stop-opacity="0"/>
+      <stop offset=".82" stop-color="#7af3ff" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#bcffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="shadow">
+      <stop stop-color="#132647"/>
+      <stop offset=".42" stop-color="#142c55" stop-opacity=".88"/>
+      <stop offset=".59" stop-color="#142c55" stop-opacity=".52"/>
+      <stop offset=".68" stop-color="#1b396c" stop-opacity="0"/>
+    </linearGradient>
+    <path id="star" d="M0-6Q.7-.8 5 0 .7.8 0 6-.7.8-5 0-.7-.8 0-6"/>
+    <pattern id="dust" width="123" height="77" patternUnits="userSpaceOnUse" fill="#fff">
+      <circle cx="12" cy="18" r=".8"/><circle cx="44" cy="49" r=".5"/>
+      <circle cx="76" cy="33" r=".9"/><circle cx="117" cy="63" r="1"/>
+      <circle cx="63" cy="6" r=".6"/><circle cx="32" cy="64" r=".7"/>
+      <circle cx="98" cy="26" r=".5"/><circle cx="84" cy="51" r=".6"/>
+    </pattern>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h540v144H0z"/>
+  <path fill="url(#dawn)" d="M0 0h540v144H0z"/>
+  <path fill="url(#aurora)" d="M120-25H483C391 48 328 13 230 82Z"/>
+  <path fill="url(#aurora)" d="M206-28H538C480 47 387 9 313 66Q299 31 206-28"/>
+  <path fill="url(#dust)" opacity=".65" d="M0 0h540v144H0z"/>
+  <g stroke="#ddf5ff" stroke-width=".7">
+    <path opacity=".42" d="M156 144Q246 33 478-5"/>
+    <path opacity=".22" stroke-dasharray="2 5" d="M233 140Q298 20 566 22"/>
+    <path d="m330 18-31 12m212 25 18-7"/>
+  </g>
+  <circle cx="299" cy="30" r="1.5" fill="#fff"/>
+  <use href="#star" x="283" y="53" fill="#ffdf77"/>
+  <use href="#star" x="366" y="22" fill="#fff"/>
+  <use href="#star" x="512" y="31" fill="#ffe293"/>
+  <path fill="#88b6eb" d="m182 144 83-52 14 6 35-19 27 17 32-18 19 12 36-10 45 9 67-24v79z"/>
+  <path fill="#467abd" d="m80 144 94-42 40 8 30-21 16 7 8-6 24 15 39-42 16 16 5-2 23 20 17 6 20 17 63-18 20-21 12 4 33-24v83Z"/>
+  <path fill="#d6f4ff" d="m292 105 39-42 16 16 5-2 23 20-26-15-4 3-13-14-5 14-3-4-9 11 1-7Zm180 0 23-24 12 4 33-24-16 21-12 5-4 5-13-6Z"/>
+  <path fill="#295795" d="m262 144 69-81-6 21 5 3-11 14 22-13-8 20 19-8 28 17 58-6 64-16 38-21v70Z"/>
+  <path fill="#183865" d="m0 144 146-34 83 11 47-15 10 3 8-2 46 18 42-14 41 18 77-15 40-15v45Z"/>
+  <path fill="#112646" d="m220 144 99-15 42 6 45-12 20 4 39-2 75-12v31Z"/>
+  <path fill="url(#shadow)" d="M0 0h540v144H0z"/>
+</svg>

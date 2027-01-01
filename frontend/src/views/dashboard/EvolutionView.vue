@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FayBanner from '../../components/base/FayBanner.vue';
 import { watchPostEffect } from 'vue';
 import { useRoute } from 'vue-router';
 import ShareLink from '../../components/base/ShareLink.vue';
@@ -15,6 +16,7 @@ import DataGate from '../../components/dashboard/DataGate.vue';
 import { useI18n } from '../../composables/useI18n';
 import { useTimezone } from '../../composables/useTimezone';
 import { fmtNum, fmtDateTime } from '../../utils/format';
+import ReviewNotes from '../../components/dashboard/ReviewNotes.vue';
 import BaseStat from '../../components/base/BaseStat.vue';
 import BaseEmpty from '../../components/base/BaseEmpty.vue';
 import BaseCollapse from '../../components/base/BaseCollapse.vue';
@@ -46,22 +48,20 @@ const statusMeta = computed(() => {
   };
 });
 
-const insights = computed<any[]>(() => review.value.diagnosis_insights || review.value.insights || []);
-
-function insTitle(it: any): string {
+function reviewNote(it: any) {
   if (typeof it === 'string') {
-    const i = it.indexOf('：');
-    if (i > 0 && i <= 24) return it.slice(0, i);
-    return '';
+    const match = it.match(/^【([^】]+)】\s*([\s\S]+)$/) ?? it.match(/^([^：]{1,24})：\s*([\s\S]+)$/);
+    return match ? { title: match[1], body: match[2] } : { title: '', body: it };
   }
-  return it?.dimension || it?.title || '';
+  return { title: it?.dimension || it?.title || '', body: insightText(it) };
 }
 
-function insBody(it: any): string {
-  if (typeof it === 'string') {
-    const i = it.indexOf('：');
-    return i > 0 && i <= 24 ? it.slice(i + 1) : it;
-  }
+const insights = computed(() => {
+  const list = review.value.diagnosis_insights || review.value.insights;
+  return Array.isArray(list) ? list.map(reviewNote) : [];
+});
+
+function insightText(it: any): string {
   const direct = it?.observation || it?.detail || it?.text || it?.action || it?.analysis
     || it?.content || it?.finding || it?.summary || it?.description || it?.reason;
   if (direct) return String(direct);
@@ -110,11 +110,8 @@ function actText(a: any): string {
 }
 
 const rules = computed(() => {
-  const list: string[] = review.value.core_lessons || [];
-  return list.map((raw) => {
-    const m = String(raw).match(/^【(.+?)】([\s\S]*)$/);
-    return m ? { title: m[1], body: m[2].trim() } : { title: '', body: String(raw).trim() };
-  });
+  const list = review.value.core_lessons;
+  return Array.isArray(list) ? list.map(reviewNote) : [];
 });
 
 const md = computed(() => (store.data as any)?.ai_trading_memory_md || '');
@@ -128,22 +125,19 @@ watchPostEffect(() => {
 
 <template>
   <div class="w-full desk-page">
-    <!-- 无边框舒展页头 -->
+    <FayBanner scene="forest">
+      <h1>{{ t('dash.evolution.title') }}</h1>
+    </FayBanner>
     <div class="desk-heading flex items-center justify-between gap-3">
-      <div class="flex items-baseline gap-3 flex-wrap">
-        <h1 class="text-xl sm:text-2xl font-semibold tracking-tight text-[var(--ink-strong)]">
-          {{ t('dash.evolution.title') }}
-        </h1>
-        <span v-if="statusMeta.label !== '--'" class="text-xs font-medium" :class="statusMeta.textCls">
-          <span class="sr-only">{{ t('dash.evolution.hud.status') }}</span>
-          {{ statusMeta.label }}
-        </span>
-        <ShareLink />
-      </div>
+      <span v-if="statusMeta.label !== '--'" class="text-xs font-medium" :class="statusMeta.textCls">
+        <span class="sr-only">{{ t('dash.evolution.hud.status') }}</span>
+        {{ statusMeta.label }}
+      </span>
+      <ShareLink class="ms-auto" />
     </div>
 
     <DataGate>
-      <div class="mb-6 grid grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-4">
+      <div class="desk-summary mb-6 grid grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-4">
         <BaseStat
           :bare="true"
           :label="t('dash.evolution.hud.at')"
@@ -181,18 +175,7 @@ watchPostEffect(() => {
 
             <BaseEmpty v-if="!insights.length" :text="t('dash.evolution.insights.empty')" />
 
-            <div v-else class="divide-y divide-[var(--line-3)]">
-              <div
-                v-for="(it, idx) in insights"
-                :key="idx"
-                class="py-3.5 first:pt-1 last:pb-0 space-y-1 max-w-3xl"
-              >
-                <span v-if="insTitle(it)" class="text-3xs font-bold font-mono text-[var(--accent)] block uppercase">
-                  {{ insTitle(it) }}
-                </span>
-                <p class="text-sm text-[var(--ink-1)] leading-body font-sans">{{ insBody(it) }}</p>
-              </div>
-            </div>
+            <ReviewNotes v-else :items="insights" />
           </section>
 
           <!-- 自进化行动项 -->
@@ -215,10 +198,12 @@ watchPostEffect(() => {
 
           <!-- 证据链健康度 -->
           <section v-if="hasEvidenceChain" id="evidence" class="dsh-card p-4 sm:p-5 space-y-4">
-            <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)]">
-              {{ t('dash.evolution.evidenceChainTitle') }}
-            </h2>
-            <ShareLink anchor="evidence" />
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)]">
+                {{ t('dash.evolution.evidenceChainTitle') }}
+              </h2>
+              <ShareLink anchor="evidence" />
+            </div>
             <div class="grid grid-cols-2 gap-4">
               <div v-if="evidenceEntryCoverage !== null" class="py-1">
                 <div class="text-3xs font-mono text-[var(--ink-3)]">{{ t('dash.evolution.evidenceEntryCoverage') }}</div>
@@ -265,19 +250,7 @@ watchPostEffect(() => {
 
             <BaseEmpty v-if="!rules.length" :text="t('dash.evolution.memory.empty')" />
 
-            <div v-else class="divide-y divide-[var(--line-3)]">
-              <div
-                v-for="(r, idx) in rules"
-                :key="idx"
-                class="py-3.5 first:pt-1 last:pb-0 space-y-1 max-w-2xl"
-              >
-                <h3 v-if="r.title" class="text-sm font-semibold text-[var(--ink-strong)] flex items-center gap-2">
-                  <span class="h-1.5 w-1.5 rounded-full bg-[var(--accent)] shrink-0" />
-                  <span>{{ r.title }}</span>
-                </h3>
-                <p class="text-sm text-[var(--ink-2)] leading-body font-sans">{{ r.body }}</p>
-              </div>
-            </div>
+            <ReviewNotes v-else :items="rules" />
           </section>
 
           <!-- 全量自进化认知记忆 Markdown -->

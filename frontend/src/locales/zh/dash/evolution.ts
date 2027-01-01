@@ -1,7 +1,6 @@
 /** 策略复盘文案（中文） */
 export const zhEvolution = {
   title: '策略复盘',
-  desc: '定期复盘平仓记录并更新经验规则',
   hud: {
     at: '上次复盘',
     sample: '样本笔数',

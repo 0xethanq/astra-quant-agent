@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 实盘矩阵核心交易工位（资金概览、核心指标、主图表/持仓挂单及因子矩阵） */
 import MarketWatch from '../../components/dashboard/MarketWatch.vue';
-import DataStatus from '../../components/dashboard/DataStatus.vue';
+import { ChartCandlestick, LayoutDashboard, ScanLine } from 'lucide-vue-next';
 import BaseCollapse from '../../components/base/BaseCollapse.vue';
 import { useLocalStorage } from '../../composables/useLocalStorage';
 import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue';
@@ -23,6 +23,7 @@ const store = useDashboardStore();
 const { t } = useI18n();
 
 const modes = ['overview', 'chart', 'snapshot'] as const;
+const modeIcons = { overview: LayoutDashboard, chart: ChartCandlestick, snapshot: ScanLine };
 const preference = useLocalStorage('astra.desk.view', 'overview');
 const mode = computed(() => modes.find(key => key === preference.value) ?? 'overview');
 const chartPanel = ref<HTMLElement | null>(null);
@@ -58,15 +59,16 @@ async function pick(instId: string, focusChart = true) {
 <template>
   <div class="w-full terminal desk-page">
     <h1 class="sr-only">{{ t('nav.workspace.desk') }}</h1>
-    <DataStatus class="lg:hidden mb-2" />
     <DataGate>
-      <KpiRibbon />
-      <div role="group" :aria-label="t('nav.workspace.mode')" class="desk-modes">
-        <button v-for="key in modes" :key="key" type="button"
-          :aria-pressed="mode === key" @click="preference = key">
-          {{ t(`nav.workspace.${key}`) }}
-        </button>
-      </div>
+      <KpiRibbon>
+        <div role="group" :aria-label="t('nav.workspace.mode')" class="desk-modes">
+          <button v-for="key in modes" :key="key" type="button"
+            :aria-pressed="mode === key" @click="preference = key">
+            <component :is="modeIcons[key]" :size="15" aria-hidden="true" />
+            {{ t(`nav.workspace.${key}`) }}
+          </button>
+        </div>
+      </KpiRibbon>
       <div class="mt-4">
         <DecisionSnapshot v-if="mode === 'snapshot'" @pick-symbol="pick" />
         <div v-show="mode !== 'snapshot'" class="grid min-w-0 gap-4" :class="{ 'terminal-grid': mode === 'overview' }">
@@ -127,36 +129,44 @@ async function pick(instId: string, focusChart = true) {
 }
 
 .desk-modes {
-  display: flex;
-  gap: var(--ds-space-5);
+  display: inline-flex;
+  margin-right: auto;
+  gap: var(--sp-2);
   align-items: center;
+  padding: var(--sp-2);
+  border-radius: var(--r-pill);
+  background: var(--ds-color-bg-surface-2);
+  border: 1px solid var(--ds-color-border-subtle);
+  max-width: 100%;
 }
 .desk-modes button {
-  position: relative;
-  min-height: 44px;
-  font-size: var(--text-sm);
-  transition: color var(--dur-fast) var(--ease-out);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  min-height: 36px;
+  padding: 0 var(--ds-space-4);
+  border-radius: var(--r-pill);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
   color: var(--ink-2);
   cursor: pointer;
+  white-space: nowrap;
 }
-.desk-modes button::after {
-  content: '';
-  position: absolute;
-  inset: auto 25% 2px;
-  border-radius: var(--r-pill);
-  height: 2px;
-  background: var(--ds-color-brand);
-  transform: scaleX(0);
-  transition: transform var(--dur-base) var(--ease-out);
-}
-.desk-modes button[aria-pressed="true"]::after { transform: scaleX(1); }
 .desk-modes button:hover { color: var(--ink-strong); }
 .desk-modes button[aria-pressed="true"] {
-  color: var(--ink-strong);
+  background: var(--ds-btn-primary-bg);
+  color: var(--ds-btn-primary-text);
   font-weight: 600;
+  box-shadow: var(--ds-shadow-seg-active);
 }
-@media (max-width: 639px) {
-  .desk-modes { gap: var(--ds-space-2); }
-  .desk-modes button { flex: 1 0 auto; font-size: var(--text-xs); }
+@media (max-width: 899px) {
+  .desk-modes { width: 100%; order: 1; }
+  .desk-modes button { flex: 1 1 auto; padding: 0 var(--sp-2); }
+}
+@media (max-width: 419px) {
+  .desk-modes button { font-size: var(--text-3xs); }
+  .desk-modes svg { display: none; }
 }
 </style>

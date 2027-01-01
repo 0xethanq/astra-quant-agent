@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-vue-next';
+import { ArrowDown, ArrowUp, ChartNoAxesCombined, ChevronsUpDown } from 'lucide-vue-next';
 import { useDashboardStore } from '../../stores/dashboard';
 import { useI18n } from '../../composables/useI18n';
 import { dirClass, fmtPct, fmtPrice } from '../../utils/format';
@@ -29,7 +29,10 @@ const rows = computed(() => {
 <template>
   <section v-if="rows.length" class="dsh-card">
     <header class="flex items-center justify-between gap-2 px-4 pt-4 pb-3">
-      <h2 class="text-sm font-semibold">{{ t('nav.workspace.markets') }}</h2>
+      <h2 class="flex items-center gap-2 text-sm font-semibold">
+        <ChartNoAxesCombined :size="17" class="text-[var(--brand)]" aria-hidden="true" />
+        {{ t('nav.workspace.markets') }}
+      </h2>
       <span class="text-[var(--ink-3)] font-mono text-3xs">USDT</span>
     </header>
     <div class="quotes text-[var(--ink-3)] text-3xs pb-2">
@@ -45,11 +48,11 @@ const rows = computed(() => {
       <button v-for="item in rows" :key="item.id" type="button" class="quotes quote"
         :aria-pressed="item.symbol === symbol" @click="$emit('pick', item.id)">
         <span class="inline-flex items-center gap-2 min-w-0">
-          <CryptoLogo :symbol="item.symbol" :size="18" />
+          <CryptoLogo :symbol="item.symbol" :size="22" />
           <strong class="truncate" :title="item.symbol">{{ item.symbol }}</strong>
         </span>
         <span class="num font-mono">{{ fmtPrice(item.price) }}</span>
-        <span class="num font-mono" :class="dirClass(item.change)">{{ fmtPct(item.change) }}</span>
+        <span class="quote-change num" :class="dirClass(item.change)">{{ fmtPct(item.change) }}</span>
       </button>
     </div>
   </section>
@@ -72,9 +75,17 @@ const rows = computed(() => {
   border-top: 1px solid var(--ds-color-border-subtle);
   cursor: pointer;
 }
-.quote:hover { background: var(--surface-2); }
+.quote-change {
+  padding-block: var(--sp-2);
+  border-radius: var(--r-ctl);
+  text-align: center;
+  font-weight: 600;
+}
+.quote-change.up { background: var(--up-bg); }
+.quote-change.down { background: var(--down-bg); }
+.quote:hover { background: var(--ds-color-bg-hover); }
 .quote[aria-pressed="true"] {
-  background: var(--surface-2);
-  box-shadow: inset 2px 0 var(--ds-color-brand);
+  background: var(--ds-color-bg-selected);
+  box-shadow: inset 2px 0 var(--ink-2);
 }
 </style>

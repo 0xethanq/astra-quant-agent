@@ -2,9 +2,12 @@
 
 /** 图表网格/蜡烛/指标线的配色与形态，随明暗主题切换 */
 export function chartStyles(
-  legendRule: () => 'always',
+  mobile: boolean,
   tok: (name: string) => string,
 ): any {
+  const mono = tok('--ds-font-mono')
+  const sans = tok('--ds-font-body')
+  const muted = tok('--ink-2')
   return {
     grid: {
       show: true,
@@ -62,6 +65,7 @@ export function chartStyles(
           },
           text: {
             show: true,
+            family: mono,
             size: 11,
             paddingLeft: 4,
             paddingTop: 2,
@@ -72,19 +76,18 @@ export function chartStyles(
         },
       },
       tooltip: {
-        showRule: legendRule(),
+        showRule: mobile ? 'follow_cross' : 'always',
         showType: 'standard',
-        text: {
-          size: 10,
-          family: 'JetBrains Mono, monospace',
-          color: tok('--ink-2'),
-        },
+        title: { family: sans, color: muted, size: 13, weight: '500' },
+        legend: { family: sans, color: muted, size: 12 },
       },
     },
     indicator: {
       tooltip: {
-        showRule: legendRule(),
+        showRule: 'always',
         showType: 'standard',
+        title: { family: sans, color: muted },
+        legend: { family: mono, color: muted },
       },
       ohlc: {
         upColor: tok('--up'),
@@ -102,6 +105,7 @@ export function chartStyles(
         show: true,
         text: {
           show: true,
+          family: mono,
           size: 10,
           paddingLeft: 3,
           paddingTop: 1,
@@ -122,7 +126,7 @@ export function chartStyles(
       tickText: {
         show: true,
         color: tok('--ink-3'),
-        family: 'JetBrains Mono, monospace',
+        family: mono,
         size: 10,
       },
       tickLine: {
@@ -150,7 +154,7 @@ export function chartStyles(
       tickText: {
         show: true,
         color: tok('--ink-2'),
-        family: 'JetBrains Mono, monospace',
+        family: mono,
         size: 11,
       },
       tickLine: {
@@ -177,7 +181,7 @@ export function chartStyles(
           show: true,
           color: tok('--ink-1'),
           size: 11,
-          family: 'JetBrains Mono, monospace',
+          family: mono,
           backgroundColor: tok('--chart-crosshair-h'),
         },
       },
@@ -193,7 +197,7 @@ export function chartStyles(
           show: true,
           color: tok('--ink-1'),
           size: 10,
-          family: 'JetBrains Mono, monospace',
+          family: mono,
           backgroundColor: tok('--chart-crosshair-v'),
         },
       },

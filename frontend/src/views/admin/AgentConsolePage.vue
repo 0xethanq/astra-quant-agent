@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FayBanner from '../../components/base/FayBanner.vue';
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
@@ -15,11 +16,13 @@ import {
   ChevronRight,
   Copy,
   GitFork,
+  History,
   Loader2,
   Pencil,
   RefreshCw,
   RotateCcw,
-  Send,
+  ArrowUp,
+  PanelRight,
   Sparkles,
   Square,
   Undo2,
@@ -60,7 +63,6 @@ import {
   parseAgentDeepLinkQuery,
 } from './agent/agentLogic';
 
-const LEFT_PANEL_KEY = 'astra_agent_left_panel_open';
 const RIGHT_PANEL_KEY = 'astra_agent_right_panel_open';
 
 function readStoredBool(key: string, fallback: boolean): boolean {
@@ -104,19 +106,20 @@ const loading = ref(true);
 const loadError = ref('');
 const summaryLoading = ref(false);
 const isCompactAgent = useMediaQuery('(max-width: 1120px)');
-const showSessionsPanel = ref(
-  isCompactAgent.value ? false : readStoredBool(LEFT_PANEL_KEY, true),
-);
+const showSessionsPanel = ref(false);
 const showSummaryPanel = ref(
   isCompactAgent.value
     ? false
     : readStoredBool(RIGHT_PANEL_KEY, typeof window !== 'undefined' && window.innerWidth >= 1600),
 );
 const sessionsPanelRef = ref<HTMLElement | null>(null);
+const sessionDrawerRef = ref<InstanceType<typeof AgentSessionDrawer> | null>(null);
 const summaryPanelRef = ref<HTMLElement | null>(null);
 const { sync: syncSessionsFocus, release: releaseSessionsFocus } = useModalFocus(
   sessionsPanelRef,
-  () => { showSessionsPanel.value = false; },
+  () => {
+    if (!sessionDrawerRef.value?.dismissAction()) showSessionsPanel.value = false;
+  },
 );
 const { sync: syncSummaryFocus, release: releaseSummaryFocus } = useModalFocus(
   summaryPanelRef,
@@ -203,22 +206,18 @@ const stageStatusLabel = computed(() => {
 });
 
 watch(showSessionsPanel, (val) => {
-  if (!isCompactAgent.value) writeStoredBool(LEFT_PANEL_KEY, val);
+  syncSessionsFocus(val);
   if (val && isCompactAgent.value) showSummaryPanel.value = false;
 });
 watch(showSummaryPanel, (val) => {
   if (!isCompactAgent.value) writeStoredBool(RIGHT_PANEL_KEY, val);
   if (val && isCompactAgent.value) showSessionsPanel.value = false;
 });
-watch([showSessionsPanel, isCompactAgent], ([open, compact]) => {
-  syncSessionsFocus(Boolean(open && compact));
-});
 watch([showSummaryPanel, isCompactAgent], ([open, compact]) => {
   syncSummaryFocus(Boolean(open && compact));
 });
 watch(isCompactAgent, (compact) => {
   if (compact) {
-    showSessionsPanel.value = false;
     showSummaryPanel.value = false;
   }
 });
@@ -558,9 +557,7 @@ async function openSession(sessionId: string) {
   if (!sessionId) return;
   detachLocalStream();
   activeSessionId.value = sessionId;
-  if (isCompactAgent.value) {
-    showSessionsPanel.value = false;
-  }
+  showSessionsPanel.value = false;
   const detail = await get(`/api/v1/admin/agent/sessions/${encodeURIComponent(sessionId)}`);
   if (activeSessionId.value !== sessionId) return;
   uncertainSteps.value = detail?.active_run ? [] : (detail?.steps || [])
@@ -587,9 +584,7 @@ async function createSession() {
     messages.value = [];
     proposals.value = [];
     userScrolledUp.value = false;
-    if (isCompactAgent.value) {
-      showSessionsPanel.value = false;
-    }
+    showSessionsPanel.value = false;
   }
 }
 
@@ -1123,7 +1118,27 @@ onBeforeUnmount(() => {
     <Teleport defer to="#agent-toolbar">
       <div class="ag-topbar" role="group" :aria-label="t('admin.agent.runtimeStripAria')">
         <h1 class="text-sm truncate">{{ t('admin.agent.title') }}</h1>
+        <span v-if="!auth.isSuperadmin" role="status" class="badge shrink-0"
+          :title="t('admin.agent.readonlyNotice')" :aria-label="t('admin.agent.readonlyNotice')">
+          {{ t('admin.shell.readOnly') }}
+        </span>
       </div>
+    </Teleport>
+
+    <Teleport defer to="#page-actions">
+      <button
+        type="button"
+        class="btn btn-ghost ag-history-trigger"
+        aria-haspopup="dialog"
+        :aria-label="t('admin.agent.sessionsTitle')"
+        :title="t('admin.agent.sessionsTitle')"
+        :aria-expanded="showSessionsPanel"
+        :aria-controls="showSessionsPanel ? 'ag-sessions-panel' : undefined"
+        @click="showSessionsPanel = true"
+      >
+        <History :size="16" aria-hidden="true" />
+        <span class="max-[380px]:hidden">{{ t('admin.agent.sessionsTitle') }}</span>
+      </button>
     </Teleport>
 
     <BaseDialog :open="showModelSettings" :title="t('admin.agent.modelLabel')" size="sm" @close="showModelSettings = false">
@@ -1175,30 +1190,30 @@ onBeforeUnmount(() => {
             <option value="high">{{ t('admin.agent.effortHigh') }}</option>
           </select>
         </label>
+        <label class="grid gap-1 text-xs">
+          <span>{{ t('admin.agent.budget') }}</span>
+          <select v-model.number="tokenBudget" class="field w-full" :disabled="streaming"
+            :title="t('admin.agent.budgetHint')" :aria-label="t('admin.agent.budget')">
+            <option v-for="n in [8000, 16000, 32000, 64000, 120000]" :key="n" :value="n">{{ n / 1000 }}k tokens</option>
+          </select>
+        </label>
       </div>
     </BaseDialog>
 
-    <div class="ag-workspace">
-      <div
-        v-if="showSessionsPanel"
-        class="ag-left-slot"
-        :class="{ 'is-overlay': isCompactAgent }"
-      >
-        <div
-          v-if="isCompactAgent"
-          class="ag-drawer-scrim"
-          @click="showSessionsPanel = false"
-        />
+    <Teleport to="body">
+      <div v-if="showSessionsPanel" class="ag-history-overlay">
+        <div class="ag-drawer-scrim" @click="showSessionsPanel = false" />
         <div
           id="ag-sessions-panel"
           ref="sessionsPanelRef"
           tabindex="-1"
-          :role="isCompactAgent ? 'dialog' : undefined"
-          :aria-modal="isCompactAgent ? 'true' : undefined"
-          :aria-label="isCompactAgent ? t('admin.agent.historyDrawerAria') : undefined"
-          class="ag-drawer-surface ag-drawer-surface--left"
+          role="dialog"
+          aria-modal="true"
+          :aria-label="t('admin.agent.historyDrawerAria')"
+          class="ag-history-panel"
         >
           <AgentSessionDrawer
+            ref="sessionDrawerRef"
             :sessions="sessions"
             :activeSessionId="activeSessionId"
             :runningIds="runningSessionIds"
@@ -1212,12 +1227,10 @@ onBeforeUnmount(() => {
           />
         </div>
       </div>
+    </Teleport>
 
+    <div class="ag-workspace">
       <section class="ag-main-stage">
-        <p v-if="!auth.isSuperadmin" role="status" class="ag-readonly-banner">
-          {{ t('admin.agent.readonlyNotice') }}
-        </p>
-
         <div v-if="lastSavedPref" role="status" class="ag-pref-toast">
           <Bookmark :size="13" />
           <span class="truncate">{{ t('admin.agent.prefAutoSaved', undefined, { text: lastSavedPref.content }) }}</span>
@@ -1242,15 +1255,12 @@ onBeforeUnmount(() => {
         <div ref="chatScrollRef" class="ag-stream scroll-area" @scroll.passive="onStreamScroll">
           <div class="ag-stream-inner">
             <div v-if="!messages.length && !loading" class="ag-empty">
-              <img src="/favicon.svg" alt="" class="size-10 mb-2" />
-              <h2 class="ag-empty-title">{{ t('admin.agent.emptyWelcomeTitle') }}</h2>
-              <p class="ag-empty-desc">{{ t('admin.agent.emptyWelcomeDesc') }}</p>
+              <FayBanner scene="orbit">
+                <h2>{{ t('admin.agent.emptyWelcomeTitle') }}</h2>
+              </FayBanner>
 
               <div v-if="(insightsPayload?.insights || []).length" class="ag-insights-panel" :aria-label="t('admin.agent.insightsTitle')">
-                <div class="ag-insights-head">
-                  <span class="ag-insights-title">{{ t('admin.agent.insightsTitle') }}</span>
-                  <span class="ag-insights-hint">{{ t('admin.agent.insightsClickToAsk') }}</span>
-                </div>
+                <span class="ag-insights-title">{{ t('admin.agent.insightsTitle') }}</span>
                 <div class="ag-insights-grid">
                   <button
                     v-for="ins in insightsPayload?.insights"
@@ -1269,7 +1279,6 @@ onBeforeUnmount(() => {
                 </div>
               </div>
 
-              <p class="ag-empty-desc mt-4">{{ t('nav.workspace.prepare') }}</p>
               <div class="ag-starters" role="group" :aria-label="t('admin.agent.startersLabel')">
                 <button
                   v-for="sp in STARTER_PROMPTS"
@@ -1278,12 +1287,11 @@ onBeforeUnmount(() => {
                   class="ag-starter-btn"
                   @click="stagePrompt({ label: t(`nav.workspace.${sp.id}`), prompt: t(sp.key) })"
                 >
-                  <strong class="flex items-center gap-2 text-[var(--ink-strong)]">
-                    <component :is="taskIcons[sp.id]" :size="16" class="text-[var(--ds-color-brand)] shrink-0" aria-hidden="true" />
-                    {{ t(`nav.workspace.${sp.id}`) }}
-                  </strong>
-                  <span>{{ t(sp.key) }}</span>
-                  <ArrowUpRight :size="15" aria-hidden="true" />
+                  <span class="flex items-center justify-between">
+                    <component :is="taskIcons[sp.id]" :size="18" class="text-[var(--ds-color-brand)]" aria-hidden="true" />
+                    <ArrowUpRight :size="14" aria-hidden="true" />
+                  </span>
+                  <strong class="font-medium text-[var(--ink-strong)]">{{ t(`nav.workspace.${sp.id}`) }}</strong>
                 </button>
               </div>
             </div>
@@ -1515,9 +1523,9 @@ onBeforeUnmount(() => {
           >
             <div v-if="stagedContext" class="ag-staged-bar">
               <div class="ag-staged-top">
-                <span class="badge badge-accent ag-staged-badge">
+                <span class="ag-staged-badge text-xs font-medium">
                   <Sparkles :size="12" />
-                  <span>{{ t('admin.agent.stagedContextLabel') }}: {{ stagedContext.label }}</span>
+                  <span>{{ stagedContext.label }}</span>
                 </span>
                 <button
                   type="button"
@@ -1530,24 +1538,17 @@ onBeforeUnmount(() => {
                 </button>
               </div>
               <p class="ag-staged-preview">{{ stagedContext.prompt }}</p>
-              <p class="ag-staged-hint">{{ t('admin.agent.stagedContextHint') }}</p>
             </div>
 
             <div v-if="uncertainSteps.length" role="alert" class="text-xs text-[var(--warn)]">
               {{ t('admin.agent.uncertainSteps') }} · {{ uncertainSteps.join(', ') }}
             </div>
-            <div class="flex flex-wrap items-center justify-between gap-2 pb-2">
-              <div role="group" class="flex gap-1" :aria-label="t('admin.agent.modeLabel')">
-                <button v-for="opt in modeOptions" :key="opt.id" type="button"
-                  class="btn btn-sm" :class="agentMode === opt.id ? 'btn-primary' : 'btn-quiet'"
-                  :aria-pressed="agentMode === opt.id" :disabled="streaming" @click="agentMode = opt.id">
-                  {{ opt.label }}
-                </button>
-              </div>
-              <select v-model.number="tokenBudget" class="field text-xs !w-auto" :disabled="streaming"
-                :title="t('admin.agent.budgetHint')" :aria-label="t('admin.agent.budget')">
-                <option v-for="n in [8000, 16000, 32000, 64000, 120000]" :key="n" :value="n">{{ n/1000 }}k tokens</option>
-              </select>
+            <div v-if="modeOptions.length > 1" role="group" class="flex flex-wrap gap-1" :aria-label="t('admin.agent.modeLabel')">
+              <button v-for="opt in modeOptions" :key="opt.id" type="button"
+                class="btn btn-sm" :class="agentMode === opt.id ? 'btn-primary' : 'btn-quiet'"
+                :aria-pressed="agentMode === opt.id" :disabled="streaming" @click="agentMode = opt.id">
+                {{ opt.label }}
+              </button>
             </div>
             <p v-if="agentMode === 'develop'" class="text-xs pb-2">{{ t('admin.agent.developerHint') }}</p>
             <textarea
@@ -1572,17 +1573,12 @@ onBeforeUnmount(() => {
                 :title="t('admin.agent.prefsBtn')" @click="showPrefsModal = true">
                 <Bookmark :size="15" />
               </button>
-              <button type="button" class="btn btn-quiet btn-sm"
-                :aria-expanded="showSessionsPanel"
-                :aria-controls="showSessionsPanel ? 'ag-sessions-panel' : undefined"
-                @click="showSessionsPanel = !showSessionsPanel">
-                {{ t('admin.agent.sidebarSessionsToggle') }}
-              </button>
-              <button type="button" class="btn btn-quiet btn-sm"
+              <button type="button" class="btn btn-quiet btn-icon shrink-0"
+                :title="t('admin.agent.sidebarSummaryToggle')" :aria-label="t('admin.agent.sidebarSummaryToggle')"
                 :aria-expanded="showSummaryPanel"
                 :aria-controls="showSummaryPanel ? 'ag-summary-panel' : undefined"
                 @click="showSummaryPanel = !showSummaryPanel">
-                {{ t('admin.agent.sidebarSummaryToggle') }}
+                <PanelRight :size="16" aria-hidden="true" />
               </button>
               <span class="flex-1" aria-hidden="true" />
               <button
@@ -1597,13 +1593,13 @@ onBeforeUnmount(() => {
               <button
                 v-else
                 type="button"
-                class="btn btn-primary"
+                class="btn btn-primary btn-icon ag-send"
+                :title="t('admin.agent.send')" :aria-label="t('admin.agent.send')"
                 :disabled="!canSend"
                 @click="sendMessage()"
               >
                 <RefreshCw v-if="loading" :size="14" class="animate-spin shrink-0" />
-                <Send v-else :size="14" />
-                <span>{{ t('admin.agent.send') }}</span>
+                <ArrowUp v-else :size="18" aria-hidden="true" />
               </button>
             </div>
           </footer>
@@ -1677,6 +1673,10 @@ onBeforeUnmount(() => {
 @media (max-width: 639px) {
   .ag-topbar { gap: var(--sp-1); }
 }
+.ag-history-trigger {
+  border-radius: var(--r-pill);
+  letter-spacing: -0.01em;
+}
 .ag-workspace {
   flex: 1;
   min-height: 0;
@@ -1684,7 +1684,6 @@ onBeforeUnmount(() => {
   overflow: hidden;
   position: relative;
 }
-.ag-left-slot,
 .ag-right-slot {
   display: flex;
   min-height: 0;
@@ -1696,7 +1695,7 @@ onBeforeUnmount(() => {
   height: 100%;
   outline: none;
 }
-.ag-left-slot.is-overlay,
+.ag-history-overlay,
 .ag-right-slot.is-overlay {
   position: fixed;
   inset: 0;
@@ -1712,27 +1711,47 @@ onBeforeUnmount(() => {
   background-color: var(--overlay-scrim);
   backdrop-filter: blur(2px);
 }
-.ag-left-slot.is-overlay .ag-drawer-surface,
+.ag-history-panel,
 .ag-right-slot.is-overlay .ag-drawer-surface {
   position: relative;
   z-index: 1;
   max-width: 92vw;
   box-shadow: var(--shadow-dialog);
 }
-.ag-left-slot.is-overlay .ag-drawer-surface {
-  width: min(320px, 86vw);
+.ag-history-overlay {
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 14dvh;
+}
+.ag-history-overlay .ag-drawer-scrim {
+  background: rgb(0 0 0 / 48%);
+  backdrop-filter: blur(5px);
+}
+.ag-history-panel {
+  display: flex;
+  width: 500px;
+  max-height: 72dvh;
+  border-radius: var(--r-float);
+  outline: none;
+  overflow: hidden;
+  background: var(--ds-color-bg-surface-1);
+}
+@media (max-width: 639px) {
+  .ag-history-overlay { align-items: flex-end; }
+  .ag-history-panel {
+    width: 100%;
+    max-width: none;
+    max-height: 85dvh;
+    border-radius: var(--r-float) var(--r-float) 0 0;
+  }
 }
 .ag-right-slot.is-overlay .ag-drawer-surface {
   width: min(400px, 92vw);
 }
 @media (prefers-reduced-motion: no-preference) {
   .ag-drawer-scrim { animation: astra-fade-in var(--dur-base) var(--ease-out); }
-  .ag-left-slot.is-overlay .ag-drawer-surface--left { animation: ag-drawer-in-left var(--dur-slow) var(--ease-out); }
+  .ag-history-panel { animation: astra-enter var(--dur-base) var(--ease-out); }
   .ag-right-slot.is-overlay .ag-drawer-surface--right { animation: ag-drawer-in-right var(--dur-slow) var(--ease-out); }
-}
-@keyframes ag-drawer-in-left {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(0); }
 }
 @keyframes ag-drawer-in-right {
   from { transform: translateX(100%); }
@@ -1746,7 +1765,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
 }
-.ag-readonly-banner,
 .ag-pref-toast {
   margin: var(--ds-space-2) var(--ds-space-4) 0;
   padding: var(--sp-2) var(--ds-space-3);
@@ -1755,13 +1773,6 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: var(--ds-space-2);
-}
-.ag-readonly-banner {
-  border: 1px solid var(--warn-line);
-  background-color: var(--warn-bg);
-  color: var(--warn);
-}
-.ag-pref-toast {
   border: 1px solid var(--accent-line);
   background-color: var(--astra-brand-bg);
   color: var(--ds-color-text-primary);
@@ -1780,27 +1791,21 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: var(--ds-space-4);
 }
+/* Keep the prompt and shortcuts together until the first message. */
+.ag-main-stage:has(.ag-empty) {
+  justify-content: center;
+}
+.ag-main-stage:has(.ag-empty) .ag-stream {
+  flex: 0 1 auto;
+  padding-bottom: var(--ds-space-4);
+}
 .ag-empty {
-  width: min(100%, 760px);
-  margin: var(--ds-space-6) auto;
+  width: 100%;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--ds-space-2);
-}
-.ag-empty-title {
-  margin: 0;
-  letter-spacing: var(--track-display);
-  font-size: clamp(22px, 2vw, 30px);
-  font-weight: 600;
-  color: var(--ds-color-text-primary);
-}
-.ag-empty-desc {
-  margin: 0;
-  max-width: 64ch;
-  font-size: var(--text-xs);
-  line-height: var(--leading-body);
-  color: var(--ds-color-text-description);
+  gap: var(--ds-space-4);
 }
 .ag-insights-panel {
   width: 100%;
@@ -1810,20 +1815,10 @@ onBeforeUnmount(() => {
   text-align: left;
   margin-top: var(--ds-space-2);
 }
-.ag-insights-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ds-space-2);
-}
 .ag-insights-title {
   font-size: var(--text-xs);
   font-weight: 600;
   color: var(--ds-color-text-primary);
-}
-.ag-insights-hint {
-  font-size: var(--text-4xs);
-  color: var(--ds-color-text-placeholder);
 }
 .ag-insights-grid {
   display: grid;
@@ -1849,39 +1844,38 @@ onBeforeUnmount(() => {
 .ag-starters {
   width: 100%;
   display: grid;
-  gap: var(--ds-space-1);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--ds-space-2);
 }
 .ag-starter-btn {
+  min-width: 0;
+  overflow-wrap: anywhere;
   border-radius: var(--r-card);
-  background: var(--surface-2);
-  width: 100%;
-  display: grid;
-  grid-template-columns: minmax(132px, 25%) 1fr auto;
-  align-items: center;
-  gap: var(--ds-space-3);
-  padding: var(--ds-space-4);
-  line-height: var(--leading-dense);
+  background: var(--ds-panel-image), var(--surface-1);
+  border: 1px solid var(--line-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-4);
+  padding: var(--ds-space-3);
   font-size: var(--text-xs);
-  color: var(--ink-2);
+  line-height: var(--leading-dense);
+  color: var(--ink-3);
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out);
+  transition: background-color var(--dur-fast), border-color var(--dur-fast);
 }
-.ag-starter-btn > svg {
-  transition: transform var(--dur-base) var(--ease-out), color var(--dur-fast) var(--ease-out);
+.ag-starter-btn:hover {
+  background: var(--surface-2);
+  border-color: var(--ds-color-border-strong);
+  color: var(--ds-color-brand);
 }
-
-.ag-starter-btn:hover { background: var(--surface-3); }
-.ag-starter-btn:hover > svg { color: var(--ds-color-brand); }
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .ag-starter-btn:hover > svg { transform: translate(2px, -2px); }
+@container (max-width: 640px) {
+  .ag-starters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ag-starter-btn { gap: var(--ds-space-2); }
+  .ag-starter-btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 @media (max-width: 639px) {
-  .ag-empty { margin-top: 0; }
   .ag-stream { padding: var(--ds-space-3); }
-  .ag-starter-btn { padding: var(--ds-space-3); grid-template-columns: 1fr auto; gap: var(--ds-space-1); }
-  .ag-starter-btn > span { grid-row: 2; padding-left: var(--ds-space-5); }
-  .ag-starter-btn > svg { grid-area: 1 / 2; }
 }
 .ag-msg {
   display: flex;
@@ -2168,10 +2162,10 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
-  padding: var(--ds-space-2) var(--ds-space-3);
+  padding: var(--ds-space-3);
   border: 1px solid var(--ds-color-border-default);
   border-radius: var(--r-card);
-  background-color: var(--ds-color-bg-surface-1);
+  background-color: var(--ds-color-bg-surface-card);
   transition: border-color var(--dur-base) var(--ease-out);
 }
 .ag-composer.is-staged {
@@ -2179,7 +2173,7 @@ onBeforeUnmount(() => {
 }
 .ag-composer:focus-within,
 .ag-composer.is-highlighted {
-  border-color: var(--ds-color-brand);
+  border-color: var(--ds-color-border-input-focus);
 }
 .ag-staged-bar {
   animation: astra-enter var(--dur-base) var(--ease-out);
@@ -2188,7 +2182,7 @@ onBeforeUnmount(() => {
   gap: var(--sp-2);
   padding: var(--ds-space-2) var(--ds-space-3);
   border-radius: var(--r-ctl);
-  background-color: var(--astra-brand-bg);
+  background-color: var(--surface-2);
 }
 .ag-staged-top {
   display: flex;
@@ -2207,12 +2201,8 @@ onBeforeUnmount(() => {
   color: var(--ds-color-text-primary);
   line-height: 1.5;
 }
-.ag-staged-hint {
-  margin: 0;
-  font-size: var(--text-4xs);
-  color: var(--ds-color-text-description);
-}
 .ag-input {
+  box-shadow: none;
   width: 100%;
   height: auto;
   padding: 0;
@@ -2239,6 +2229,10 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: var(--ds-space-1);
   padding-top: var(--sp-2);
+}
+.ag-send {
+  border-radius: var(--r-pill);
+  flex-shrink: 0;
 }
 .ag-composer-actions button[aria-expanded="true"] {
   color: var(--ink-strong);

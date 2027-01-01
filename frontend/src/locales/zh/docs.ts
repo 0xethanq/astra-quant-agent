@@ -1,7 +1,6 @@
 /** 文档中心（中文） */
 export const zhDocs = {
   title: '官方文档',
-  desc: '了解系统架构、部署步骤和日常维护方法。',
   versionSubtitle: '{version} 使用指南',
   toc: '目录',
   copyCode: '复制代码',

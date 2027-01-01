@@ -1,5 +1,6 @@
-import { computed, inject, onMounted, onUnmounted, ref, type InjectionKey } from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, type InjectionKey } from 'vue';
 import { Layers, ShieldCheck, Wallet, Zap } from 'lucide-vue-next';
+import { useAdminContext } from '../../../composables/useAdminContext';
 import { useApi } from '../../../composables/useApi';
 import { useConfirm } from '../../../composables/useConfirm';
 import { useI18n } from '../../../composables/useI18n';
@@ -33,6 +34,7 @@ export function useSecurityAdmin() {
   const toast = useToast();
   const { ask } = useConfirm();
   const { api } = useApi();
+  const { setVenueReady } = useAdminContext();
   const auth = useAuthStore();
   const { t } = useI18n();
 
@@ -110,6 +112,17 @@ export function useSecurityAdmin() {
 
   function applyRuntime(rt: any) {
     runtime.value = rt;
+    if (rt) setVenueReady(deriveOkxLinked(rt));
+  }
+
+  function goToCredentials() {
+    activeTab.value = 'venues';
+    void nextTick(() => {
+      const el = document.getElementById('exchange-credentials');
+      if (!el) return;
+      const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    });
   }
 
   async function loadAll() {
@@ -609,6 +622,7 @@ export function useSecurityAdmin() {
     closing,
     config,
     confirmClose,
+    goToCredentials,
     healthAllOk,
     healthUnknownTotal,
     instLimits,

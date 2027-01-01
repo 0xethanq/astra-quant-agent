@@ -170,7 +170,8 @@ const {
       </div>
     </SettingsSection>
 
-    <!-- Exchange Credentials -->
+    <!-- Exchange Credentials (prioritized to top when account is not yet connected) -->
+    <div id="exchange-credentials" :class="{ 'sv-creds-first': !okxLinked }">
     <SettingsSection
       :title="editionState.venue === 'okx' ? t('admin.security.credsTitle') : t('admin.security.credsTitleVenue', undefined, { venue: editionState.display_name })"
       :icon="KeyRound"
@@ -274,6 +275,7 @@ const {
         </footer>
       </article>
     </SettingsSection>
+    </div>
 
     <SettingsSection
       v-if="editionState.venue === 'okx' || (brokerAttribution && brokerAttribution.code_configured)"
@@ -359,6 +361,10 @@ const {
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-4);
+  min-width: 0;
+}
+.sv-creds-first {
+  order: -1;
 }
 .sc-hint {
   display: flex;
@@ -496,6 +502,7 @@ const {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--ds-space-3);
   padding: var(--ds-space-3) 0;
   border-top: 1px solid var(--ds-color-border-subtle);
@@ -510,6 +517,7 @@ const {
 .sc-venue-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--ds-space-2);
   margin-left: auto;
 }
@@ -522,6 +530,7 @@ const {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--ds-space-2);
   padding: var(--ds-space-2) var(--ds-space-3);
   border-bottom: 1px solid var(--ds-color-border-subtle);

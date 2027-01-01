@@ -428,10 +428,7 @@ async function saveRisk() {
     <!-- Order Mode & Scale-Out -->
     <section class="card">
       <header class="card-head">
-        <div>
-          <h2 class="card-title">{{ t('admin.strategy.riskOrderModeTitle') }}</h2>
-          <p class="card-sub">{{ t('admin.strategy.riskOrderModeDesc') }}</p>
-        </div>
+        <h2 class="card-title">{{ t('admin.strategy.riskOrderModeTitle') }}</h2>
       </header>
       <div class="wb-panel-body">
         <div class="wb-setting-row">

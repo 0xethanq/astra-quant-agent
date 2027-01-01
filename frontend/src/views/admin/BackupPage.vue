@@ -436,12 +436,11 @@ watch(activeTab, tab => {
 
 <template>
   <div class="bk">
-    <PageHeader :title="t('nav.admin.system')">
+    <PageHeader compact :title="t('nav.admin.system')">
       <template v-if="activeTab === 'backup'" #actions>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="loading" @click="load">
+        <button type="button" class="btn btn-quiet btn-icon" :aria-label="t('common.refresh')" :title="t('common.refresh')" :disabled="loading" @click="load">
           <Loader2 v-if="loading && simple" :size="14" class="animate-spin shrink-0" />
           <RefreshCw v-else :size="14" />
-          <span>{{ t('common.refresh') }}</span>
         </button>
       </template>
     </PageHeader>
@@ -485,10 +484,7 @@ watch(activeTab, tab => {
         <!-- ══ 灾备配置 ══ -->
         <section class="card">
           <header class="card-head">
-            <div>
-              <h2 class="card-title"><HardDrive :size="14" />{{ t('admin.backup.configTitle') }}</h2>
-              <p class="card-sub">{{ t('admin.backup.autoBackup') }}</p>
-            </div>
+            <h2 class="card-title"><HardDrive :size="14" />{{ t('admin.backup.configTitle') }}</h2>
             <div class="bk-switch">
               <span class="bk-switch-text" :class="enabled ? 'is-on' : ''">
                 {{ enabled ? t('admin.backup.enabledOn') : t('admin.backup.enabledOff') }}
@@ -687,8 +683,6 @@ watch(activeTab, tab => {
                 </div>
               </article>
             </div>
-
-            <p class="bk-hint">{{ t('admin.backup.archiveHint') }}</p>
           </section>
 
           <FaultDrillPanel :can-run="auth.isSuperadmin" />
@@ -905,12 +899,6 @@ watch(activeTab, tab => {
   align-items: center;
   gap: var(--ds-space-2);
   flex-shrink: 0;
-}
-.bk-hint {
-  padding: var(--ds-space-3) var(--ds-space-4);
-  border-top: 1px solid var(--ds-color-border-default);
-  font-size: var(--text-xs);
-  color: var(--ds-color-text-placeholder);
 }
 
 @media (max-width: 760px) {

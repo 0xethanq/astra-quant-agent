@@ -35,6 +35,7 @@ export function useLedgerPage() {
   const snapshot = shallowRef(previous);
   const loading = ref(false);
   const failed = ref(false);
+  const errorStatus = ref<number | null>(null);
   const cached = ref(!!previous);
   const exporting = ref(false);
   let active: AbortController | undefined;
@@ -55,7 +56,10 @@ export function useLedgerPage() {
       const res = await fetch('/api/v1/public/ledger?' + params, {
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]), cache: 'no-store',
       });
-      if (!res.ok) throw new Error('ledger unavailable');
+      if (!res.ok) {
+        errorStatus.value = res.status;
+        throw new Error(`HTTP ${res.status}`);
+      }
       const data = await res.json();
       if (controller.signal.aborted) return;
       if (data.unchanged) {
@@ -65,6 +69,7 @@ export function useLedgerPage() {
             !Number.isFinite(data.summary?.net_pnl) || !Number.isInteger(data.total) || data.total < 0 ||
             !Number.isInteger(data.page) || data.page < 1 ||
             data.trades.length !== Math.min(20, Math.max(0, data.total - (data.page - 1) * 20))) {
+          errorStatus.value = null;
           throw new Error('incomplete ledger page');
         }
         committed.value = { ...filter, page: data.page };
@@ -72,6 +77,7 @@ export function useLedgerPage() {
         if (key === query(initial).toString()) previous = data;
       }
       failed.value = false;
+      errorStatus.value = null;
       cached.value = false;
     } catch {
       if (!controller.signal.aborted) failed.value = true;
@@ -118,5 +124,5 @@ export function useLedgerPage() {
     cached.value = !!snapshot.value;
     download?.abort();
   }
-  return { committed, snapshot, loading, failed, cached, canExport, load, exportRows, dispose };
+  return { committed, snapshot, loading, failed, errorStatus, cached, canExport, load, exportRows, dispose };
 }

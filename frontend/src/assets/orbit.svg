@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 144" fill="none" preserveAspectRatio="none">
+  <defs>
+    <radialGradient id="atmosphere" cx=".55" cy=".12" r=".8">
+      <stop stop-color="#8ddcff"/><stop offset=".29" stop-color="#687ce0"/><stop offset=".7" stop-color="#332880"/>
+    </radialGradient>
+    <linearGradient id="moon" x1=".2" y1=".1" x2=".84" y2="1">
+      <stop stop-color="#e5f9ff"/><stop offset=".4" stop-color="#a6bafa"/><stop offset=".9" stop-color="#6255b0"/>
+    </linearGradient>
+    <pattern id="stars" width="131" height="81" patternUnits="userSpaceOnUse" fill="#fff">
+      <circle cx="12" cy="18" r="1"/><circle cx="44" cy="49" r=".6"/><circle cx="76" cy="33" r=".9"/>
+      <circle cx="117" cy="63" r="1"/><circle cx="63" cy="6" r=".6"/><circle cx="32" cy="64" r=".7"/>
+      <circle cx="98" cy="26" r=".6"/><circle cx="84" cy="51" r=".7"/>
+    </pattern>
+    <path id="spark" d="M0-6Q1-1 6 0 1 1 0 6-1 1-6 0-1-1 0-6" fill="#ffe39a"/>
+  </defs>
+  <path fill="url(#stars)" opacity=".72" d="M0 0h600v144H0z"/>
+  <g stroke="#d7eaff" stroke-width=".8">
+    <path opacity=".42" d="M51 144Q284-32 630 48"/>
+    <path opacity=".45" stroke-dasharray="3 5" d="M125 144Q324-5 601 61"/>
+    <path d="m418 31 38-13m-225 5 25-11m-155 55 24-12"/>
+    <path opacity=".54" d="m201 94 47-37 23 8 15-17"/>
+  </g>
+  <g fill="#e9f8ff"><circle cx="201" cy="94" r="2"/><circle cx="271" cy="65" r="2"/><circle cx="286" cy="48" r="1.7"/><circle cx="418" cy="31" r="2"/></g>
+  <use href="#spark" x="248" y="57"/><use href="#spark" x="409" y="74"/><use href="#spark" x="577" y="30"/>
+  <g transform="rotate(-19 350 58)">
+    <circle cx="350" cy="58" r="31" fill="url(#moon)"/>
+    <path d="M320 52a31 31 0 0 1 60 0q-35-12-60 0" fill="#edfaff" opacity=".24"/>
+    <path d="M319 54c-49 11-22 16 31 15s80-7 31-15c38 6 17 9-31 10s-69-3-31-10Z" fill="#ffde9a"/>
+    <path d="M320 52c-66 15-20 21 30 20s96-9 30-20" stroke="#fff4c4" stroke-width=".7"/>
+  </g>
+  <ellipse cx="400" cy="200" rx="320" ry="108" fill="url(#atmosphere)" stroke="#c2efff" stroke-width="2"/>
+  <path d="M124 144q193-93 487 0" fill="#29265b" opacity=".6"/>
+  <path d="m184 144 115-24 26 4 58-13 15 5 17-3 53 13 55-24 22 7 55-20v55Z" fill="#232552"/>
+  <path d="m326 144 71-16 20 4 89-12 14 3 80-12v33Z" fill="#111937"/>
+</svg>

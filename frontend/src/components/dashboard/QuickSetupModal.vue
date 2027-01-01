@@ -259,7 +259,7 @@ const { publicHref, externalClick } = usePublicLinks();
             <button
               type="button"
               class="flex flex-col items-start gap-1 rounded-md border p-2.5 text-left transition-all cursor-pointer"
-              :class="okxEnv === 'demo' ? 'border-[var(--line-2)] bg-[var(--surface-2)] text-[var(--ink-strong)]' : 'border-[var(--line-1)] hover:bg-[var(--surface-2)] text-[var(--ink-2)]'"
+              :class="okxEnv === 'demo' ? 'border-[var(--ds-color-border-input-focus)] bg-[var(--surface-2)] text-[var(--ink-strong)]' : 'border-[var(--line-1)] hover:bg-[var(--surface-2)] text-[var(--ink-2)]'"
               @click="okxEnv = 'demo'"
             >
               <span class="text-xs font-semibold">{{ t('dash.firstRun.demoMode') }}</span>
@@ -267,7 +267,7 @@ const { publicHref, externalClick } = usePublicLinks();
             <button
               type="button"
               class="flex flex-col items-start gap-1 rounded-md border p-2.5 text-left transition-all cursor-pointer"
-              :class="okxEnv === 'live' ? 'border-[var(--astra-brand-line)] bg-[var(--astra-brand-bg)] text-[var(--ds-color-brand)]' : 'border-[var(--line-1)] hover:bg-[var(--surface-2)] text-[var(--ink-2)]'"
+              :class="okxEnv === 'live' ? 'border-[var(--ds-color-border-input-focus)] bg-[var(--surface-2)] text-[var(--ink-strong)]' : 'border-[var(--line-1)] hover:bg-[var(--surface-2)] text-[var(--ink-2)]'"
               @click="okxEnv = 'live'"
             >
               <span class="text-xs font-semibold">{{ t('dash.firstRun.liveMode') }}</span>
@@ -489,7 +489,7 @@ const { publicHref, externalClick } = usePublicLinks();
               :key="r.id"
               type="button"
               class="w-full flex items-center justify-between rounded-lg border p-2.5 text-left transition-colors cursor-pointer"
-              :class="riskProfile === r.id ? 'border-[var(--astra-brand-line)] bg-[var(--astra-brand-bg)] text-[var(--ds-color-brand)] font-semibold' : 'border-[var(--line-2)] hover:bg-[var(--surface-2)] text-[var(--ink-2)]'"
+              :class="riskProfile === r.id ? 'border-[var(--ds-color-border-input-focus)] bg-[var(--surface-2)] text-[var(--ink-strong)] font-semibold' : 'border-[var(--line-2)] hover:bg-[var(--surface-2)] text-[var(--ink-2)]'"
               @click="riskProfile = r.id as any"
             >
               <span class="text-xs">{{ t(r.labelKey) }}</span>

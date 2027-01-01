@@ -201,10 +201,7 @@ defineExpose({ reload: loadFactors });
 
 <template>
   <section class="card fc-panel">
-    <div>
-      <h2>{{ t('admin.strategy.factorPanelTitle') }}</h2>
-      <p class="fc-muted">{{ t('admin.strategy.factorPanelDesc') }}</p>
-    </div>
+    <h2>{{ t('admin.strategy.factorPanelTitle') }}</h2>
 
     <div class="fc-section">
       <h3 class="fc-sub">{{ t('admin.strategy.factorSavedListTitle') }}</h3>
