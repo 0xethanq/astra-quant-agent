@@ -674,6 +674,9 @@ export interface ShadowPortfolioArm extends ShadowArmSummary {
   price_only?: number;
   minute_bars_replayed?: number;
   minute_gaps?: number;
+  lock_count?: number;
+  mark_gaps?: number;
+  watch_count?: number;
   comparisons?: {
     ts_ms: number;
     trigger?: string;
@@ -757,7 +760,7 @@ export interface ShadowComparison {
 }
 
 export interface ShadowPortfolioView {
-  experiments?: { mirror?: string; half?: string };
+  experiments?: { mirror?: string; half?: string; lock?: string; confirm?: string };
   delivery?: { delayed?: number; replaced?: number; discarded?: number };
   as_of_ms?: number;
   default_model_ready?: boolean;

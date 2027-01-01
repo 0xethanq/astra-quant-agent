@@ -1,6 +1,7 @@
 """In-memory order fill, funding settlement, protective trigger, and position close mixin."""
 from __future__ import annotations
 
+from decimal import Decimal
 import logging
 from typing import Any, Dict, Optional
 
@@ -217,11 +218,16 @@ class _SandboxExecutionMixin:
         mark = self._mark_candles.get(base)
         if mark:
             trade = self._current_candles[base]
-            reference = float(trade["close"])
+            # Shadow warehouse OHLC is serialized as strings. Compare exact prices
+            # before passing the execution reference to the legacy sandbox.
+            price = Decimal(str(trade["close"]))
             if stop:
-                if (is_long and mark["open"] <= level) or (not is_long and mark["open"] >= level):
-                    reference = min(reference, trade["open"]) if is_long else max(reference, trade["open"])
-                reference = min(reference, level) if is_long else max(reference, level)
+                opening, trigger = Decimal(str(mark["open"])), Decimal(str(level))
+                adverse = min if is_long else max
+                if adverse(opening, trigger) == opening:
+                    price = adverse(price, Decimal(str(trade["open"])))
+                price = adverse(price, trigger)
+            reference = float(price)
         else:
             reference = level
         slip = self._stop_slippage_for(base) if stop else self._slippage_for(base)
@@ -430,7 +436,8 @@ class _SandboxExecutionMixin:
 
             is_chop_pos = bool(pos.get("is_chop")) or is_chop_regime(pos.get("entry_regime"))
             is_long = pos_side == "long"
-            if atr_e > 0:
+            # B uses closed five-minute marks, never the ordinary intrabar ATR ratchet.
+            if atr_e > 0 and pos.get("exit_policy") != "shadow_lock":
                 be_off = float(pos.get("be_offset_pct") or 0.0030)
                 if is_long:
                     peak_px = max(float(pos.get("peak_favorable_px") or entry_px), high)

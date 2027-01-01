@@ -402,6 +402,7 @@ def _step_single_session_file(
     llm_call_fn: Optional[Callable[..., Any]],
     warehouse: MarketReplayWarehouse,
     minutes: dict | None = None,
+    marks: dict | None = None,
     skip_llm_budget_halted: bool = False,
     revision: int | None = None,
     reserve_cost: Optional[Callable] = None,
@@ -425,7 +426,7 @@ def _step_single_session_file(
         )
         adapter.load_state(session.get("adapter_state") or {})
         prev_pos_bases = {p["base"] for p in adapter.positions()}
-        minute_gap = advance_shadow_market(adapter, session, now_ms, candle_snapshot, minutes or {})
+        minute_gap = advance_shadow_market(adapter, session, now_ms, candle_snapshot, minutes or {}, marks=marks)
         previous_trades = len(adapter._trades)
         curr_pos_bases = {p["base"] for p in adapter.positions()}
         sl_tp_triggered = bool(prev_pos_bases - curr_pos_bases)
@@ -442,6 +443,8 @@ def _step_single_session_file(
         vid = session["candidate_version_id"]
         effective = effective_risk_for_account(account, version)
         if vid.startswith("sim-"):
+            if vid.startswith("sim-confirm-"):
+                version["_watches"] = session.setdefault("pullback_watches", {})
             version["_pauses"] = session.setdefault("direction_pauses", {})
             version.update(_simulation=vid.split("-")[1], risk_overrides=effective, risk_snapshot=effective)
         elif version.get("suite"):
@@ -517,6 +520,9 @@ def _step_single_session_file(
                 session["successful"] = session.get("successful", 0) + 1
             def tag_entries(entries):
                 for signal in entries:
+                    if vid.startswith("sim-lock-"):
+                        signal["tighten_only"] = True
+                        signal["exit_policy"] = "shadow_lock"
                     if signal.get("action") in ("BUY_LONG", "SELL_SHORT"):
                         signal["decision_id"] = f"{now_ms}-{signal['symbol']}"
                         if signal["symbol"] in (usage_tracker.get("quotes") or {}):
@@ -746,6 +752,9 @@ def step_shadow_for_account(
     minutes = load_trade_minutes(active_arms, symbols, now_ms, account.partition(":")[0], wh,
                                  online=expected_primary is not None)
 
+    lock_arms = [arm for arm in active_arms if arm["candidate_version_id"].startswith("sim-lock-")]
+    marks = load_trade_minutes(lock_arms, symbols, now_ms, account.partition(":")[0], wh,
+                               online=expected_primary is not None, marks=True) if lock_arms else None
     directory = _account_arms_dir(account, state_dir).parent
     with file_lock(wb._path()):
         latest = wb._read(wb._path())
@@ -762,6 +771,7 @@ def step_shadow_for_account(
                 path, account, factors=factors, candle_snapshot=candle_snapshot, specs=specs,
                 live_brain_cache=live_brain_cache, live_equity_usdt=live_equity_usdt,
                 now_ms=now_ms, llm_call_fn=llm_call_fn, warehouse=wh, minutes=minutes,
+                marks=marks if vid.startswith("sim-lock-") else None,
                 skip_llm_budget_halted=pcfg["daily_budget_halted"], revision=pcfg.get("revision", 0),
                 reserve_cost=partial(reserve_daily_cost, account, vid, state_dir=state_dir, now_ms=now_ms),
             )

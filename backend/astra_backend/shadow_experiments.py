@@ -11,7 +11,7 @@ def experiment_ids(primary, activated_at):
     if not primary:
         return {}
     token = hashlib.sha256(f"{primary}|{activated_at}".encode()).hexdigest()[:20]
-    return {mode: f"sim-{mode}-{token}" for mode in ("mirror", "half")}
+    return {mode: f"sim-{mode}-{token}" for mode in ("mirror", "half", "lock", "confirm")}
 
 
 def passive_quote(entry, reference, bid, ask, tick, stop, target, *, long, half):

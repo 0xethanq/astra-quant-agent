@@ -4,6 +4,7 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 import logging
 
+from astra_backend.shadow_rules import apply_lock
 from astra_backend.editions import active_venue
 from astra_backend.exchanges.base import canonical_base
 from scripts.factors.closed_bars import select_closed_bars
@@ -56,8 +57,18 @@ def _starts(last_ms, orders, positions):
     return starts
 
 
-def load_trade_minutes(arms, symbols, now_ms, venue, warehouse, *, online=False):
-    """Fetch at most one public page per exposed instrument, outside arm locks."""
+def _public_minutes(venue, iid, start, *, marks):
+    if not marks:
+        from scripts.market_data_service import fetch_candles
+        return fetch_candles(iid, bar="1m", limit=_MAX_MINUTES + 2, timeout=3.0)
+    from scripts.backtest.ingest_history import history_fetchers
+
+    fetch, _, _ = history_fetchers(venue)
+    return fetch(iid, bar="1m", cutoff_ms=start, mark=True, max_pages=1)
+
+
+def load_trade_minutes(arms, symbols, now_ms, venue, warehouse, *, online=False, marks=False):
+    """Read at most one hour of closed minutes per exposed instrument outside arm locks."""
     end_ms = now_ms // _MINUTE_MS * _MINUTE_MS
     earliest = end_ms - _MAX_MINUTES * _MINUTE_MS
     starts = {}
@@ -75,14 +86,13 @@ def load_trade_minutes(arms, symbols, now_ms, venue, warehouse, *, online=False)
             continue
         bars = by_symbol[iid] = {}
         try:
-            rows = warehouse.query_candles(venue, iid, "1m", start, end_ms - _MINUTE_MS, limit=_MAX_MINUTES)
+            rows = warehouse.query_candles(venue + "-mark" if marks else venue, iid, "1m", start, end_ms - _MINUTE_MS, limit=_MAX_MINUTES)
             bars.update(_closed_bars(rows, start, now_ms, _MINUTE_MS))
         except Exception as exc:
             _log.warning("Shadow minute warehouse unavailable for %s (%s)", iid, type(exc).__name__)
         if online and venue == active_venue() and len(bars) < (end_ms - start) // _MINUTE_MS:
-            from scripts.market_data_service import fetch_candles
             try:
-                rows = fetch_candles(iid, bar="1m", limit=_MAX_MINUTES + 2, timeout=3.0)
+                rows = _public_minutes(venue, iid, start, marks=marks)
                 for ts, bar in _closed_bars(rows, start, now_ms, _MINUTE_MS).items():
                     bars.setdefault(ts, bar)
             except Exception as exc:
@@ -90,7 +100,7 @@ def load_trade_minutes(arms, symbols, now_ms, venue, warehouse, *, online=False)
     return by_symbol
 
 
-def advance_shadow_market(adapter, session, now_ms, snapshot, minutes):
+def advance_shadow_market(adapter, session, now_ms, snapshot, minutes, *, marks=None):
     """Only consume continuous prefixes. Never reuse a decision bar's pre-order range."""
     state = session.get("adapter_state") or {}
     last = session.get("last_step_at_ms") or now_ms
@@ -114,7 +124,17 @@ def advance_shadow_market(adapter, session, now_ms, snapshot, minutes):
         else:
             missing.discard(base)
     for ts in sorted(batches):
-        adapter.step(batches[ts])
+        if marks is None:
+            adapter.step(batches[ts])
+            continue
+        batch = batches[ts]
+        observed = {iid: marks[iid][ts] for iid in batch if ts in marks.get(iid, {})}
+        if len(observed) != len(batch):
+            missing.update(canonical_base(iid) for iid in batch if iid not in observed)
+            session["mark_gaps"] = session.get("mark_gaps", 0) + 1
+        adapter.step(batch, mark_snapshot=observed)
+        # No retroactive stop: this close can only protect subsequent minutes.
+        apply_lock(adapter, session, observed, ts + _MINUTE_MS)
     session["minute_bars_replayed"] = session.get("minute_bars_replayed", 0) + sum(map(len, batches.values()))
     if missing:
         session["minute_gaps"] = session.get("minute_gaps", 0) + 1
