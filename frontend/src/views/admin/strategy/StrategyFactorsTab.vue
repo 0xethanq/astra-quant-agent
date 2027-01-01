@@ -111,10 +111,7 @@ onMounted(loadCatalogAndSnapshot);
       <div class="sf-head">
         <div>
           <h2>{{ t('admin.strategy.factorLiveTitle') }}</h2>
-          <p class="sf-muted">
-            {{ t('admin.strategy.factorLiveDesc') }}
-            <span v-if="snapshotTime" class="mono"> · {{ t('admin.strategy.factorLiveUpdatedAt', undefined, { time: snapshotTime }) }}</span>
-          </p>
+          <p v-if="snapshotTime" class="sf-muted mono">{{ t('admin.strategy.factorLiveUpdatedAt', undefined, { time: snapshotTime }) }}</p>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" :disabled="snapshotLoading" @click="loadCatalogAndSnapshot">
           <RefreshCw :size="14" :class="{ 'animate-spin shrink-0': snapshotLoading }" aria-hidden="true" />

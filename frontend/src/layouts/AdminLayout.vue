@@ -88,6 +88,7 @@ const currentMeta = computed(() => {
 const operatorInitial = computed(() => (auth.user?.username || 'A').slice(0, 1).toUpperCase());
 const strictPromo = computed(() => editionState.strict_promo_mode);
 const repoHref = computed(() => editionState.repo_url || OFFICIAL_REPO);
+const venueNotReady = computed(() => shellContext.value?.venue_ready === false);
 const shellContextTitle = computed(() => {
   const ctx = shellContext.value;
   if (!ctx) return '';
@@ -188,11 +189,12 @@ watch(() => auth.isAuthenticated, (ok) => {
     <!-- ═══ 桌面侧边导航 ═══ -->
     <aside id="admin-desktop-sidebar" class="wb-rail" :class="{ 'is-collapsed': collapsed }">
       <div class="wb-brand">
-        <img src="/favicon.svg" class="wb-logo" alt="" />
-        <div v-if="!collapsed" class="wb-brand-text">
+        <img v-if="collapsed" src="/favicon.svg" class="wb-logo" alt="" />
+        <div v-else class="wb-brand-text">
           <span class="wb-brand-name">Astra<span class="text-[var(--ds-color-brand)]">Quant</span></span>
           <span class="wb-version">{{ APP_VERSION }}</span>
         </div>
+        <img v-if="!collapsed && !isImmersiveAgent" src="../assets/fay.svg" class="wb-fay" alt="" />
         <EditionSwitcher v-if="!collapsed" compact />
       </div>
 
@@ -305,24 +307,47 @@ watch(() => auth.isAuthenticated, (ok) => {
           <Menu :size="16" />
         </button>
 
-        <div v-show="isImmersiveAgent" id="agent-toolbar" class="min-w-0 flex-1" />
+        <div v-show="isImmersiveAgent" id="agent-toolbar" class="min-w-max flex-1" />
         <h1 v-if="!isImmersiveAgent && currentMeta" class="min-w-0 truncate text-lg font-semibold tracking-tight">{{ t(currentMeta.labelKey) }}</h1>
 
-        <span
-          v-if="shellContext"
-          class="badge mono ml-auto shrink-0"
-          :class="shellContext.environment === 'live' ? 'badge-warn' : 'badge-accent'"
-          :title="shellContextTitle"
-        >
-          {{ shellContext.environment === 'live' ? 'LIVE' : 'DEMO' }}
-        </span>
+        <div v-if="shellContext || tradingPaused !== null" class="wb-status-group">
+          <span
+            v-if="shellContext"
+            class="badge mono shrink-0"
+            :class="shellContext.environment === 'live' ? 'badge-warn' : 'badge-accent'"
+            :title="shellContextTitle"
+          >
+            {{ shellContext.environment === 'live' ? 'LIVE' : 'DEMO' }}
+          </span>
 
-        <span v-if="tradingPaused !== null" role="status" class="badge shrink-0"
-          :class="[tradingPaused ? 'badge-warn' : 'badge-up', !shellContext ? 'ml-auto' : '']">
-          <PauseCircle v-if="tradingPaused" :size="13" />
-          <Activity v-else :size="13" />
-          {{ tradingPaused ? t('admin.shell.enginePaused') : t('admin.shell.engineRunning') }}
-        </span>
+          <button
+            v-if="venueNotReady"
+            type="button"
+            class="badge badge-down shrink-0 cursor-pointer wb-status-link"
+            :title="t('admin.shell.configureExchange')"
+            @click="router.push({ path: '/admin/account', hash: '#exchange-credentials' })"
+          >
+            <PauseCircle :size="13" aria-hidden="true" />
+            <span>{{ t('admin.shell.accountNotConnected') }}</span>
+          </button>
+
+          <span
+            v-if="tradingPaused !== null"
+            role="status"
+            class="badge shrink-0"
+            :class="tradingPaused ? 'badge-warn' : (venueNotReady ? '' : 'badge-up')"
+            :title="t('admin.shell.engineStatusTip')"
+          >
+            <PauseCircle v-if="tradingPaused" :size="13" aria-hidden="true" />
+            <Activity v-else :size="13" aria-hidden="true" />
+            <template v-if="venueNotReady">
+              {{ tradingPaused ? t('admin.shell.switchOff') : t('admin.shell.switchOn') }}
+            </template>
+            <template v-else>
+              {{ tradingPaused ? t('admin.shell.enginePaused') : t('admin.shell.engineRunning') }}
+            </template>
+          </span>
+        </div>
         <div id="page-actions" />
       </header>
 
@@ -370,8 +395,11 @@ watch(() => auth.isAuthenticated, (ok) => {
       <div class="wb-scrim" @click="drawerOpen = false" />
       <aside id="admin-mobile-drawer" ref="drawerPanel" tabindex="-1" role="dialog" aria-modal="true" class="wb-drawer" :aria-label="t('admin.shell.brand')">
         <div class="wb-drawer-head">
-          <span class="wb-brand-name">Astra<span class="text-[var(--ds-color-brand)]">Quant</span></span>
-          <EditionSwitcher compact />
+          <div class="wb-brand-text">
+            <span class="wb-brand-name">Astra<span class="text-[var(--ds-color-brand)]">Quant</span></span>
+            <EditionSwitcher compact />
+          </div>
+          <img src="../assets/fay-inspect.svg" class="size-12 rounded-full" alt="" />
           <button
             type="button"
             class="wb-icon-btn"
@@ -451,7 +479,8 @@ watch(() => auth.isAuthenticated, (ok) => {
   flex-direction: column;
   flex-shrink: 0;
   width: 244px;
-  background-color: var(--ds-color-bg-surface-2);
+  background-color: var(--surface-sidebar);
+  border-right: 1px solid var(--ds-color-border-subtle);
   transition: width var(--dur-base) var(--ease-out);
 }
 .wb-rail.is-collapsed .wb-item {
@@ -466,15 +495,38 @@ watch(() => auth.isAuthenticated, (ok) => {
     display: flex;
   }
 }
+@media (min-width: 768px) and (max-width: 1023px) {
+  .wb-rail:not(.is-collapsed) {
+    width: 196px;
+  }
+}
 
 .wb-brand {
   display: flex;
-  align-items: center;
   gap: var(--ds-space-2);
-  height: var(--h-topbar);
-  padding: 0 var(--ds-space-3);
-  border-bottom: 1px solid transparent;
+  position: relative;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: var(--ds-space-3);
+  margin: var(--ds-space-2) var(--ds-space-2) 0;
+  background: #132647 url('../assets/polar-sky.svg') center / 100% 100% no-repeat;
+  border-radius: var(--r-card);
   flex-shrink: 0;
+}
+.wb-brand .wb-brand-name { color: white; --ds-color-brand: #96d3ff; }
+.wb-brand .wb-version { color: #d4e8ff; }
+.wb-fay {
+  position: absolute;
+  bottom: 0;
+  right: var(--sp-2);
+  width: 36%;
+  max-width: 84px;
+  pointer-events: none;
+}
+.wb-rail.is-collapsed .wb-brand {
+  align-items: center;
+  padding-inline: 0;
+  background: none;
 }
 .wb-logo {
   width: 28px;
@@ -557,11 +609,9 @@ watch(() => auth.isAuthenticated, (ok) => {
   color: var(--ds-color-text-primary);
 }
 .wb-item.is-active {
-  box-shadow: inset 3px 0 var(--ds-color-brand);
-  background-color: var(--ds-color-bg-surface-1);
+  background: var(--ds-color-bg-selected);
   color: var(--ds-color-text-primary);
   font-weight: 600;
-  border-color: var(--astra-brand-line);
 }
 .wb-item-icon {
   flex-shrink: 0;
@@ -611,8 +661,9 @@ watch(() => auth.isAuthenticated, (ok) => {
   align-items: center;
   gap: var(--sp-5);
   padding: var(--ds-space-2) var(--ds-space-3);
+  border: 1px solid var(--ds-color-border-subtle);
   border-radius: var(--r-ctl);
-  background-color: var(--ds-color-bg-surface-2);
+  background-color: var(--ds-color-bg-surface-1);
 }
 .wb-user-avatar {
   display: inline-flex;
@@ -621,6 +672,7 @@ watch(() => auth.isAuthenticated, (ok) => {
   width: 28px;
   height: 28px;
   border-radius: var(--r-pill);
+  border: 1px solid var(--astra-brand-line);
   background-color: var(--astra-brand-bg);
   color: var(--ds-color-brand);
   font-size: var(--text-xs);
@@ -706,12 +758,46 @@ watch(() => auth.isAuthenticated, (ok) => {
   max-width: 100%;
   margin-left: auto;
 }
-.wb-topbar [role="status"] + #page-actions { margin-left: 0; }
+.wb-status-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+  margin-left: auto;
+}
+@media (min-width: 768px) {
+  .wb-status-group + #page-actions { margin-left: 0; }
+}
+.wb-topbar h1 {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+.wb-topbar h1::before {
+  content: '';
+  width: 14px;
+  height: 16px;
+  flex-shrink: 0;
+  background: var(--ds-color-spark);
+  clip-path: polygon(56% 0, 13% 54%, 45% 54%, 29% 100%, 92% 36%, 59% 36%, 78% 0);
+}
+.wb-status-link {
+  border: 1px solid var(--down-line);
+}
+.wb-status-link:hover {
+  filter: brightness(1.08);
+}
 @media (max-width: 767px) {
   .wb-topbar {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     padding-inline: var(--ds-space-3);
   }
+  .wb-status-group {
+    order: 1;
+    flex-basis: 100%;
+    gap: var(--ds-space-1);
+  }
+  .wb-status-link svg { display: none; }
   .wb-burger {
     width: var(--h-lg);
     height: var(--h-lg);
@@ -797,9 +883,11 @@ watch(() => auth.isAuthenticated, (ok) => {
   gap: var(--ds-space-2);
   min-height: var(--h-topbar);
   padding: max(var(--ds-space-2), env(safe-area-inset-top)) var(--ds-space-3) var(--ds-space-2);
-  border-bottom: 1px solid transparent;
+  border-bottom: 1px solid var(--line-2);
+  background: var(--ds-panel-image), var(--surface-1);
   flex-shrink: 0;
 }
+.wb-drawer .wb-brand-text { gap: var(--ds-space-2); }
 .wb-drawer .wb-icon-btn {
   width: var(--h-lg);
   height: var(--h-lg);

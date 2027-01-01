@@ -173,11 +173,10 @@ onMounted(load)
 
 <template>
   <div class="as">
-    <PageHeader :embedded="props.embedded" :title="t('admin.adminsys.title')">
+    <PageHeader compact :embedded="props.embedded" :title="t('admin.adminsys.title')">
       <template #actions>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="!auth.isSuperadmin" @click="load">
+        <button type="button" class="btn btn-quiet btn-icon" :aria-label="t('common.refresh')" :title="t('common.refresh')" :disabled="!auth.isSuperadmin" @click="load">
           <RefreshCw :size="14" />
-          <span>{{ t('common.refresh') }}</span>
         </button>
       </template>
     </PageHeader>
@@ -229,8 +228,6 @@ onMounted(load)
           </button>
         </div>
       </div>
-
-      <p v-if="auth.isSuperadmin" class="as-hint">{{ t('admin.adminsys.password.superadminHint') }}</p>
     </section>
 
     <!-- ══ 管理员账号 ══ -->
@@ -412,13 +409,6 @@ onMounted(load)
 .as-pwd-submit {
   display: flex;
   padding-bottom: 1px;
-}
-.as-hint {
-  padding: var(--ds-space-3) var(--ds-space-4);
-  border-top: 1px solid var(--ds-color-border-default);
-  font-size: var(--text-xs);
-  line-height: var(--leading-body);
-  color: var(--ds-color-text-placeholder);
 }
 
 /* ══ 账号清单 ══ */

@@ -388,10 +388,7 @@ onMounted(loadEvolutionAndMemory);
     <!-- Causal Lesson Attribution (Trace 2.0) -->
     <section class="card">
       <header class="card-head">
-        <div>
-          <h2 class="card-title">{{ t('admin.strategy.evoCausalTitle') }}</h2>
-          <p class="card-sub">{{ t('admin.strategy.evoCausalDesc') }}</p>
-        </div>
+        <h2 class="card-title">{{ t('admin.strategy.evoCausalTitle') }}</h2>
       </header>
       <div class="wb-panel-body">
         <div v-if="causalLessons.length" class="st-table-wrap">

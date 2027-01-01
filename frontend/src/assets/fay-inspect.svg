@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><title>小菲鹅FAY · 03_认真巡检</title><desc>吴菲个人形象，AI 辅助矢量绘制。第二版。</desc>
+    <metadata><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Description rdf:about=""><dc:title>小菲鹅FAY · 03_认真巡检</dc:title><dc:contributor>吴菲</dc:contributor><dc:rights>吴菲个人形象，请勿擅自转载或商用。</dc:rights><dc:date>2026-12-29</dc:date></rdf:Description></rdf:RDF></metadata>
+
+  <defs>
+    <radialGradient id="bgGrad" cx="45%" cy="36%" r="76%">
+      <stop offset="0%" stop-color="#B2D4BC"/>
+      <stop offset="60%" stop-color="#77A38D"/>
+      <stop offset="100%" stop-color="#507869"/>
+    </radialGradient>
+
+    <radialGradient id="blushGrad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FF847D" stop-opacity="0.72"/>
+      <stop offset="55%" stop-color="#FF847D" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#FF847D" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="vignette" cx="50%" cy="47%" r="72%">
+      <stop offset="55%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#0A1422" stop-opacity="0.28"/>
+    </radialGradient>
+
+    <!-- 油画棒手绘微颤 + 细颗粒边缘（柔顺不虫蛀） -->
+    <filter id="roughInk" filterUnits="userSpaceOnUse" x="-200" y="-200" width="1424" height="1424">
+      <feTurbulence type="fractalNoise" baseFrequency="0.026" numOctaves="3" seed="37" result="n1"/>
+      <feDisplacementMap in="SourceGraphic" in2="n1" scale="6.5" xChannelSelector="R" yChannelSelector="G" result="d1"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.28" numOctaves="2" seed="42" result="n2"/>
+      <feDisplacementMap in="d1" in2="n2" scale="1.8" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+
+    <!-- 柔边涂抹（腮红、远景装饰） -->
+    <filter id="pastelSoft" x="-60%" y="-160%" width="220%" height="420%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.05" numOctaves="2" seed="54" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="8" xChannelSelector="R" yChannelSelector="G"/>
+      <feGaussianBlur stdDeviation="2.5"/>
+    </filter>
+
+    <!-- 水粉/油画棒大块涂底云斑 -->
+    <filter id="paintClouds" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <feTurbulence type="fractalNoise" baseFrequency="0.011" numOctaves="5" seed="66" stitchTiles="stitch" result="n"/>
+      <feColorMatrix in="n" type="saturate" values="0" result="m"/>
+      <feComponentTransfer in="m">
+        <feFuncR type="linear" slope="1.8" intercept="-0.4"/>
+        <feFuncG type="linear" slope="1.8" intercept="-0.4"/>
+        <feFuncB type="linear" slope="1.8" intercept="-0.4"/>
+        <feFuncA type="linear" slope="0" intercept="1"/>
+      </feComponentTransfer>
+    </filter>
+
+    <!-- 排笔刷痕肌理（大尺度拉伸噪声） -->
+    <filter id="brushDrag" filterUnits="userSpaceOnUse" x="-200" y="-200" width="1424" height="1424">
+      <feTurbulence type="fractalNoise" baseFrequency="0.0035 0.028" numOctaves="3" seed="74" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="110" xChannelSelector="R" yChannelSelector="G"/>
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+
+    <!-- 细腻纸张齿纹 -->
+    <filter id="paperTooth" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <feTurbulence type="fractalNoise" baseFrequency="0.72" numOctaves="2" seed="80" stitchTiles="stitch" result="noise"/>
+      <feColorMatrix in="noise" type="saturate" values="0" result="mono"/>
+      <feComponentTransfer in="mono">
+        <feFuncR type="linear" slope="0.20" intercept="0.83"/>
+        <feFuncG type="linear" slope="0.20" intercept="0.83"/>
+        <feFuncB type="linear" slope="0.20" intercept="0.83"/>
+        <feFuncA type="linear" slope="0" intercept="1"/>
+      </feComponentTransfer>
+    </filter>
+
+    <!-- 极稀疏纸纹露白（油画棒飞白） -->
+    <filter id="chalkFlecks" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <feTurbulence type="fractalNoise" baseFrequency="0.58" numOctaves="2" seed="96" stitchTiles="stitch" result="noise"/>
+      <feColorMatrix in="noise" type="matrix"
+        values="0 0 0 0 1
+                0 0 0 0 0.98
+                0 0 0 0 0.94
+                0 0 0 11 -7.6"/>
+    </filter>
+
+    <!-- 排线笔触方向肌理（叠在角色黑色区域呈蜡笔排线感） -->
+    <filter id="strokeGrain" filterUnits="userSpaceOnUse" x="-500" y="-500" width="2100" height="2100">
+      <feTurbulence type="fractalNoise" baseFrequency="0.11 0.009" numOctaves="3" seed="104" result="noise"/>
+      <feColorMatrix in="noise" type="saturate" values="0"/>
+      <feComponentTransfer>
+        <feFuncR type="linear" slope="1.2" intercept="-0.1"/>
+        <feFuncG type="linear" slope="1.2" intercept="-0.1"/>
+        <feFuncB type="linear" slope="1.2" intercept="-0.1"/>
+        <feFuncA type="linear" slope="0" intercept="1"/>
+      </feComponentTransfer>
+    </filter>
+  </defs>
+
+
+  <rect x="0" y="0" width="1024" height="1024" fill="url(#bgGrad)"/>
+  <g filter="url(#brushDrag)" opacity="0.45">
+    <path d="M -80 220 C 220 120, 460 260, 1100 130 L 1100 330 C 600 430, 240 300, -80 420 Z" fill="#B2D4BC" opacity="0.55"/>
+    <path d="M -80 690 C 320 590, 680 780, 1100 640 L 1100 860 C 700 950, 280 800, -80 920 Z" fill="#507869" opacity="0.48"/>
+    <ellipse cx="740" cy="230" rx="250" ry="130" fill="#B2D4BC" opacity="0.42"/>
+  </g>
+  <rect x="0" y="0" width="1024" height="1024" filter="url(#paintClouds)" opacity="0.30" style="mix-blend-mode:soft-light"/>
+
+
+<g id="FAY" filter="url(#roughInk)"><g transform="translate(480 536) scale(1.22)"><g fill="#1C1B24" stroke="#1C1B24" stroke-width="13" stroke-linejoin="round">
+      <g fill="#FFBA3A"><path d="M-46 411 C-88 373 -228 441 -185 475 Q-138 505 -45 472 Q-12 449 -46 411Z"/><path d="M46 411 C88 373 228 441 185 475 Q138 505 45 472 Q12 449 46 411Z"/></g>
+      <path d="M-165 158 C-275 261 -289 366 -294 551 L295 551 C292 380 277 253 166 158Z"/>
+      <path d="M-175 198 C-267 230 -309 378 -275 404 Q-214 402 -169 262Z"/>
+      <path d="M-248 317 Q-245 283 -221 261" fill="none" stroke="#454050" stroke-width="8" opacity=".55" stroke-linecap="round"/>
+      <path d="M178 214 C300 250 302 433 213 352Z"/></g><g transform="rotate(-3)"><path d="M 0 -276 C 172 -276, 302 -176, 308 -14 C 324 148, 246 233, 118 253 C 42 265, -42 265, -118 253 C -246 233, -324 148, -308 -14 C -302 -176, -172 -276, 0 -276 Z" fill="#1C1B24" stroke="#1C1B24" stroke-width="14" stroke-linejoin="round"/>
+<path d="M -106 -240 L -158 -322 L -118 -315 L -126 -374 L -56 -290 L -98 -297 L -82 -246 Z" fill="#FFD23F" stroke="#1C1B24" stroke-width="12.5" stroke-linejoin="round" stroke-linecap="round"/>
+
+      <g transform="translate(132 -214) rotate(20) scale(0.92)">
+        <ellipse cx="8" cy="36" rx="146" ry="30" fill="#1C1B24"/>
+        <path d="M -122 22 C -122 -70, -70 -116, 0 -116 C 70 -116, 122 -70, 122 22 Z"
+              fill="#F8C23E" stroke="#1C1B24" stroke-width="12" stroke-linejoin="round"/>
+        <path d="M -22 -114 L -20 -44 M 22 -114 L 20 -44" stroke="#E39B25" stroke-width="13" stroke-linecap="round" opacity="0.85"/>
+        <path d="M -90 -30 C -70 -78, -36 -98, -4 -100" fill="none" stroke="#FFE08A" stroke-width="11" stroke-linecap="round" opacity="0.85"/>
+        <path d="M -150 16 C -70 4, 70 4, 158 20 C 174 23, 174 45, 156 48 C 70 38, -70 36, -148 44 C -166 44, -166 20, -150 16 Z"
+              fill="#F2B32C" stroke="#1C1B24" stroke-width="11" stroke-linejoin="round"/>
+      </g>
+    <path d="M -204 -310 Q -199.2 -294.8 -184 -290 Q -199.2 -285.2 -204 -270 Q -208.8 -285.2 -224 -290 Q -208.8 -294.8 -204 -310 Z" fill="#FFD23F" opacity="1" transform="rotate(10 -204 -290)"/><path d="M 9 -326 Q 12.120000000000001 -316.12 22 -313 Q 12.120000000000001 -309.88 9 -300 Q 5.88 -309.88 -4 -313 Q 5.88 -316.12 9 -326 Z" fill="#fff8dc" opacity="1" transform="rotate(-8 9 -313)"/></g><path fill="#FCF8EF" d="M-248.73 107.16 C-252.66 32.27 -176.91 6.27 -70.85 23.74 Q2.67 50.93 72.95 16.20 C176.60 -12.26 254.65 5.68 258.57 80.58 C262.60 157.47 217.29 190.89 161.05 206.85 C217 293 208 448 216 535 L-214 535 C-213 426 -217 300 -138.54 222.56 C-196.14 212.56 -244.70 184.06 -248.73 107.16Z"/><g transform="rotate(-3)"><g transform="translate(-158 97) rotate(-6)"><ellipse rx="63" ry="36" fill="url(#blushGrad)" filter="url(#pastelSoft)"/><path d="M-15 -4 l-5 10 M1 -5 l-5 11 M16 -4 l-5 10" stroke="#E26065" fill="none" opacity=".56" stroke-width="4.5" stroke-linecap="round"/></g><g transform="translate(-111 -29)"><ellipse rx="95" ry="97" fill="#FCF8EF" stroke="#1C1B24" stroke-width="10"/>
+        <g transform="translate(11 12) scale(0.85)"><ellipse rx="39" ry="41" fill="#16151D"/>
+        <path d="M-26 19 Q0 34 26 18 Q3 49 -26 19" fill="#58404A"/>
+        <circle cx="-12" cy="-14" r="11" fill="#FFF"/><circle cx="15" cy="9" r="5.1" fill="#FFF9DF"/></g></g><g transform="translate(158 97) rotate(6)"><ellipse rx="63" ry="36" fill="url(#blushGrad)" filter="url(#pastelSoft)"/><path d="M-15 -4 l-5 10 M1 -5 l-5 11 M16 -4 l-5 10" stroke="#E26065" fill="none" opacity=".56" stroke-width="4.5" stroke-linecap="round"/></g><g transform="translate(111 -33)"><ellipse rx="95" ry="97" fill="#FCF8EF" stroke="#1C1B24" stroke-width="10"/>
+        <g transform="translate(-11 12) scale(0.85)"><ellipse rx="39" ry="41" fill="#16151D"/>
+        <path d="M-26 19 Q0 34 26 18 Q3 49 -26 19" fill="#58404A"/>
+        <circle cx="-12" cy="-14" r="11" fill="#FFF"/><circle cx="15" cy="9" r="5.1" fill="#FFF9DF"/></g></g><g transform="translate(0 38)" stroke-linejoin="round">
+    <path d="M-41 3 C-34 -17 30 -21 41 3 Q32 47 0 48 Q-32 46 -41 3Z" fill="#F7A22F" stroke="#1C1B24" stroke-width="9"/>
+    <path d="M-38 5 Q0 19 38 5 Q25 42 0 41 Q-29 40 -38 5" fill="#4D242B"/>
+    <path d="M-21 31 Q-6 15 21 31 Q2 48 -21 31" fill="#FF8780"/>
+    <path d="M-41 3 C-28 -21 26 -21 41 3 Q2 26 -41 3Z" fill="#FFCA45" stroke="#1C1B24" stroke-width="7"/>
+    <path d="M-15 -4 q6 -3 12 -2" stroke="#FFF1A2" stroke-width="4" stroke-linecap="round"/></g></g></g></g>
+
+          <g transform="rotate(34 512 512)" opacity="0.065" style="mix-blend-mode:screen">
+            <rect x="-450" y="-450" width="1924" height="1924" filter="url(#strokeGrain)"/>
+          </g>
+
+<rect x="0" y="0" width="1024" height="1024" filter="url(#paperTooth)" opacity="0.32" style="mix-blend-mode:multiply"/>
+<rect x="0" y="0" width="1024" height="1024" filter="url(#chalkFlecks)" opacity="0.28" style="mix-blend-mode:screen"/>
+<rect x="0" y="0" width="1024" height="1024" fill="url(#vignette)"/>
+</svg>

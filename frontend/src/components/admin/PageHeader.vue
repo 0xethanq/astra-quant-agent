@@ -15,7 +15,7 @@ const isMobile = useMediaQuery('(max-width: 767px)')
 </script>
 
 <template>
-  <header v-if="embedded || description || stacked || (isMobile && ($slots.actions || badge))" class="ph" :class="{ 'is-stacked': stacked }">
+  <header v-if="embedded || description || stacked || (isMobile && !compact && ($slots.actions || badge))" class="ph" :class="{ 'is-stacked': stacked }">
     <h2 v-if="embedded" class="sr-only">{{ title }}</h2>
     <p v-else-if="description && !compact" class="ph-desc">{{ description }}</p>
     <div v-if="$slots.actions || badge" class="ph-actions">

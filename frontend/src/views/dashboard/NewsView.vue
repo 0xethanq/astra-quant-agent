@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FayBanner from '../../components/base/FayBanner.vue';
 /**
  * NewsView.vue · AstraQuant 全球舆情快讯与黑天鹅情报看板
  * 包含：重大黑天鹅熔断预警带、币种情绪极性矩阵（支持移动端折叠与防挤压排版）、多源情报流（OKX/金十/全球宏观）与关键词检索
@@ -125,6 +126,11 @@ const coins = computed(() => {
       };
     })
     .sort((a, b) => (b.mentions || 0) - (a.mentions || 0));
+});
+
+const sharedSampleTime = computed(() => {
+  const first = coins.value[0]?.sampled;
+  return first && coins.value.every(coin => coin.sampled === first) ? first : null;
 });
 
 // 按选中币种、来源与关键词过滤后的快讯流
@@ -397,17 +403,16 @@ function labelOrRaw(prefix: string, key: string): string {
 
 <template>
   <div class="w-full desk-page">
-    <!-- 无边框舒展页头 -->
-    <div class="desk-heading flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+    <FayBanner scene="harbor">
+      <h1>{{ t('dash.news.title') }}</h1>
+    </FayBanner>
+    <div class="desk-heading flex items-center justify-between gap-2">
       <div class="flex items-center gap-3 flex-wrap min-w-0">
-        <h1 class="text-xl sm:text-2xl font-semibold tracking-tight text-[var(--ink-strong)] whitespace-nowrap shrink-0">
-          {{ t('dash.news.title') }}
-        </h1>
         <span class="text-3xs font-mono text-[var(--ink-3)] whitespace-nowrap shrink-0">
           {{ t('dash.news.count', undefined, { n: rawNews.length }) }}
         </span>
         <span
-          class="rounded-xs px-2 py-0.5 text-4xs font-mono font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+          class="rounded-full px-2 py-1 text-4xs font-medium max-w-full inline-flex items-center gap-1.5 [overflow-wrap:anywhere]"
           :class="macroSentimentCode === 'bullish' ? 'text-[var(--up)] bg-[var(--up-bg)]' : (macroSentimentCode === 'bearish' || macroSentimentCode === 'circuit_breaker') ? 'text-[var(--down)] bg-[var(--down-bg)]' : 'text-[var(--ink-2)] bg-[var(--surface-2)]'"
         >
           <span class="inline-block h-1.5 w-1.5 rounded-full shrink-0" :class="macroSentimentCode === 'bullish' ? 'bg-[var(--up)]' : (macroSentimentCode === 'bearish' || macroSentimentCode === 'circuit_breaker') ? 'bg-[var(--down)]' : 'bg-[var(--ink-3)]'" />
@@ -416,10 +421,14 @@ function labelOrRaw(prefix: string, key: string): string {
       </div>
 
       <!-- 信源状态与新鲜度 -->
-      <div class="flex flex-wrap items-center gap-4 max-w-full min-w-0 text-3xs font-mono text-[var(--ink-3)]">
-        <span class="inline-flex items-center gap-1.5 max-w-full min-w-0 whitespace-nowrap" :title="sourceReason">
-          <span class="dsh-status-dot shrink-0" :class="isSourceActive ? 'active' : 'warn'" aria-hidden="true" />
-          <span class="text-[var(--ink-2)] truncate min-w-0">{{ isSourceActive ? sourceReason : t('status.attention') }}</span>
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-1 max-w-full min-w-0 text-3xs font-mono text-[var(--ink-3)]">
+        <details v-if="isSourceActive" class="min-w-0 max-w-full">
+          <summary class="cursor-pointer">{{ t('dash.news.feed.source') }}</summary>
+          <p class="mt-1 [overflow-wrap:anywhere]">{{ sourceReason }}</p>
+        </details>
+        <span v-else class="inline-flex items-center gap-1.5 text-[var(--warn)]">
+          <span class="dsh-status-dot warn" aria-hidden="true" />
+          {{ t('status.attention') }}
         </span>
         <span
           v-if="!isSourceActive && sourceReason"
@@ -461,13 +470,13 @@ function labelOrRaw(prefix: string, key: string): string {
           </div>
         </div>
 
-        <!-- 色调分组币种情绪极性矩阵（留白方格替代硬切网格） -->
+        <!-- 币种情绪与多空比 -->
         <div v-if="coins.length" class="dsh-card overflow-hidden">
-          <header class="dsh-card-header flex items-center justify-between gap-2">
+          <header class="dsh-card-header flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0">
               <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)] flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <Flame class="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />
-                {{ t('dash.news.band.title') }}
+                {{ t('dash.news.ratioHint') }}
               </h2>
             </div>
 
@@ -485,32 +494,31 @@ function labelOrRaw(prefix: string, key: string): string {
 
               <button
                 type="button"
-                class="btn btn-quiet h-6 px-2 text-3xs font-medium cursor-pointer inline-flex items-center gap-1 text-[var(--ink-2)] hover:text-[var(--ink-strong)] rounded-xs"
+                class="btn btn-quiet btn-icon"
                 :aria-label="isBandCollapsed ? t('dash.news.expandBand') : t('dash.news.collapseBand')"
                 :aria-expanded="!isBandCollapsed"
                 :aria-controls="coins.length ? 'news-sentiment-band' : undefined"
                 @click="isBandCollapsed = !isBandCollapsed"
               >
-                <span class="whitespace-nowrap">{{ isBandCollapsed ? t('dash.news.expandBand') : t('dash.news.collapseBand') }}</span>
-                <ChevronDown v-if="isBandCollapsed" class="h-3 w-3 shrink-0" />
-                <ChevronUp v-else class="h-3 w-3 shrink-0" />
+                <ChevronDown v-if="isBandCollapsed" :size="16" aria-hidden="true" />
+                <ChevronUp v-else :size="16" aria-hidden="true" />
               </button>
             </div>
           </header>
 
-          <!-- 无框行情情绪网格 -->
-          <div id="news-sentiment-band" v-show="!isBandCollapsed" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-5 gap-3 px-5 pb-5">
+          <!-- 按可用宽度排列行情，长标签可换行 -->
+          <div id="news-sentiment-band" v-show="!isBandCollapsed" class="sentiment-grid grid gap-2 px-3 pb-3 sm:gap-3 sm:px-4 sm:pb-4">
             <button
               v-for="c in coins"
               :key="c.sym"
               type="button"
-              class="rounded-xs px-3 py-2.5 text-left transition-colors cursor-pointer flex flex-col justify-between"
-              :class="selectedCoin === c.sym ? 'bg-[var(--accent-bg)]' : 'hover:bg-[var(--surface-2)]/60'"
+              class="min-w-0 rounded-lg border px-2 py-2.5 sm:px-3 text-left transition-colors cursor-pointer flex flex-col justify-between"
+              :class="selectedCoin === c.sym ? 'bg-[var(--surface-2)] border-[var(--ds-color-border-input-focus)]' : 'bg-[var(--surface-head)] border-[var(--line-2)] hover:border-[var(--ds-color-border-hover)]'"
               :aria-pressed="selectedCoin === c.sym"
               :aria-label="`${c.sym} ${t('dash.news.filterCoin', undefined, { sym: c.sym })}`"
               @click="toggleCoinFilter(c.sym)"
             >
-              <div class="flex items-center justify-between gap-1 mb-1.5">
+              <div class="flex flex-wrap items-center justify-between gap-1 mb-1.5">
                 <div class="flex items-center gap-1.5 min-w-0">
                   <CryptoLogo :symbol="c.sym" :size="15" class="shrink-0" />
                   <span class="font-mono font-bold text-xs text-[var(--ink-strong)] truncate">{{ c.sym }}</span>
@@ -542,12 +550,12 @@ function labelOrRaw(prefix: string, key: string): string {
                 </div>
 
                 <div class="space-y-1">
-                  <div class="flex items-center justify-between text-4xs font-mono whitespace-nowrap">
+                  <div class="flex flex-wrap gap-1 items-center justify-between text-4xs num">
                     <span class="text-[var(--up)] font-medium">{{ t('dash.news.pctBull', undefined, { n: c.bull.toFixed(0) }) }}</span>
                     <span class="text-[var(--down)] font-medium">{{ t('dash.news.pctBear', undefined, { n: c.bear.toFixed(0) }) }}</span>
                   </div>
-                  <div class="flex items-center justify-between text-4xs font-mono text-[var(--ink-3)] whitespace-nowrap">
-                    <span :title="t('dash.news.ratioHint')">
+                  <div class="flex flex-wrap gap-1 items-center justify-between text-4xs num text-[var(--ink-2)]">
+                    <span>
                       {{ t('dash.news.ratioLabel') }} <strong class="text-[var(--ink-2)] font-semibold">{{ c.ls || '--' }}</strong>
                     </span>
                     <span v-if="c.mentions > 0" class="text-4xs text-[var(--accent)] font-medium">
@@ -555,30 +563,30 @@ function labelOrRaw(prefix: string, key: string): string {
                     </span>
                     <span v-else>--</span>
                   </div>
-                  <div class="text-4xs text-[var(--ink-3)]">
-                    <span v-if="c.cached">{{ t('dash.news.cached') }} · </span>
-                    {{ t('dash.news.ratioHint') }} {{ c.sampled ? fmtDateTime(c.sampled, activeTz) : '' }}
+                  <div v-if="c.cached || (c.sampled && !sharedSampleTime)" class="flex flex-wrap gap-x-1 text-4xs text-[var(--ink-3)]">
+                    <span v-if="c.cached">{{ t('dash.news.cached') }}</span>
+                    <span v-if="c.sampled && !sharedSampleTime">{{ fmtDateTime(c.sampled, activeTz) }}</span>
                   </div>
                 </div>
               </div>
             </button>
+            <span v-if="sharedSampleTime" class="col-span-full text-4xs text-[var(--ink-3)]">
+              {{ t('dash.news.freshness') }} {{ fmtDateTime(sharedSampleTime, activeTz) }}
+            </span>
           </div>
         </div>
 
         <!-- 结构化事件与多源证据链 -->
         <div class="dsh-card overflow-hidden">
           <header class="dsh-card-header flex flex-col items-stretch sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div class="space-y-1 min-w-0">
-              <div class="flex items-center gap-2 flex-wrap">
-                <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)] flex items-center gap-1.5">
-                  <Activity class="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />
-                  <span>{{ t('dash.news.events.title') }}</span>
-                </h2>
-                <span class="rounded-xs px-1.5 py-0.5 text-4xs font-mono" :class="eventWakeupEnabled ? 'text-[var(--up)] bg-[var(--up-bg)]' : 'text-[var(--ink-3)] bg-[var(--surface-2)]'">
-                  {{ eventWakeupEnabled ? t('dash.news.events.wakeupOn') : t('dash.news.events.wakeupPassive') }}
-                </span>
-              </div>
-              <p class="text-3xs text-[var(--ink-3)]">{{ t('dash.news.events.desc') }}</p>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h2 class="text-sm font-semibold tracking-tight text-[var(--ink-strong)] flex items-center gap-1.5">
+                <Activity class="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />
+                <span>{{ t('dash.news.events.title') }}</span>
+              </h2>
+              <span class="rounded-xs px-1.5 py-0.5 text-4xs font-mono" :class="eventWakeupEnabled ? 'text-[var(--up)] bg-[var(--up-bg)]' : 'text-[var(--ink-3)] bg-[var(--surface-2)]'">
+                {{ eventWakeupEnabled ? t('dash.news.events.wakeupOn') : t('dash.news.events.wakeupPassive') }}
+              </span>
             </div>
 
             <div class="flex max-w-full flex-wrap items-center gap-2">
@@ -745,7 +753,7 @@ function labelOrRaw(prefix: string, key: string): string {
                   spellcheck="false"
                   :placeholder="t('dash.news.searchPlaceholder')"
                   :aria-label="t('dash.news.searchPlaceholder')"
-                  class="pl-8 pr-6 h-8 text-xs font-mono w-full bg-[var(--surface-2)]/80 rounded-md border-0 focus:outline-none focus:ring-1 focus:ring-[var(--accent)] text-[var(--ink-1)]"
+                  class="pl-8 pr-6 h-8 text-xs font-mono w-full bg-[var(--surface-2)]/80 rounded-md border-0 focus:outline-none focus:ring-2 focus:ring-[var(--ds-color-border-input-focus)] text-[var(--ink-1)]"
                 />
               <button
                 v-if="searchQuery"
@@ -771,7 +779,7 @@ function labelOrRaw(prefix: string, key: string): string {
             v-for="item in filteredNews"
             :key="item.id || item.title"
             class="px-4 sm:px-6 py-5 transition-colors hover:bg-[var(--surface-2)]/50 flex flex-col gap-2.5 border-l-2"
-            :class="item.importance === 'high' ? 'border-l-[var(--down)] bg-[var(--down-bg)]/10' : 'border-l-transparent hover:border-l-[var(--accent)]'"
+            :class="item.importance === 'high' ? 'border-l-[var(--down)] bg-[var(--down-bg)]/10' : 'border-l-transparent hover:border-l-[var(--ds-color-border-hover)]'"
           >
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2 flex-wrap">
@@ -836,3 +844,10 @@ function labelOrRaw(prefix: string, key: string): string {
     </DataGate>
   </div>
 </template>
+
+<style scoped>
+.sentiment-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 184px), 1fr)); }
+@media (max-width: 479px) {
+  .sentiment-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+</style>

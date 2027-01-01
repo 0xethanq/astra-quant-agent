@@ -1,6 +1,5 @@
 export const enDocs = {
   title: 'Documentation',
-  desc: 'Explore the architecture, deployment steps and maintenance guide.',
   versionSubtitle: '{version} user guide',
   toc: 'Contents',
   copyCode: 'Copy code',

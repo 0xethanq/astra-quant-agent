@@ -284,10 +284,7 @@ onBeforeUnmount(() => {
     <!-- Background Jobs -->
     <section class="card">
       <header class="card-head">
-        <div>
-          <h2 class="card-title">{{ t('admin.strategy.jobsTitle') }}</h2>
-          <p class="card-sub">{{ t('admin.strategy.jobsDesc') }}</p>
-        </div>
+        <h2 class="card-title">{{ t('admin.strategy.jobsTitle') }}</h2>
       </header>
       <div class="wb-panel-body">
         <div class="st-jobs-grid">

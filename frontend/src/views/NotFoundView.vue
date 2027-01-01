@@ -2,7 +2,7 @@
 /** 404 兜底页（独立无侧栏布局，避免未鉴权时误触发 AdminLayout 跳转；noindex 不收录） */
 import { computed, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
-import { Compass } from 'lucide-vue-next';
+import FayBanner from '../components/base/FayBanner.vue';
 import { useI18n } from '../composables/useI18n';
 
 const route = useRoute();
@@ -25,12 +25,10 @@ onMounted(() => {
 <template>
   <main class="nf-wrap">
     <div class="nf-card">
+      <FayBanner scene="forest">
+        <h1>404 · {{ t('common.notFound.title') }}</h1>
+      </FayBanner>
       <div class="state-block nf-state">
-        <span class="nf-code mono" aria-hidden="true">404</span>
-        <span class="state-icon">
-          <Compass :size="18" />
-        </span>
-        <h1 class="state-title">{{ t('common.notFound.title') }}</h1>
         <p class="state-desc">
           {{ t('common.notFound.desc', undefined, { path: shownPath }) }}
         </p>
@@ -62,11 +60,6 @@ onMounted(() => {
   max-width: 460px;
 }
 
-.nf-code {
-  color: var(--ink-3);
-  letter-spacing: .12em;
-}
-.nf-state .state-title { font-size: var(--text-xl); }
 .nf-state .state-desc { overflow-wrap: anywhere; }
 .nf-state {
   gap: var(--ds-space-3);

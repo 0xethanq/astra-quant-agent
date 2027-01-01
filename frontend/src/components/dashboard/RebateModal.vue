@@ -66,10 +66,7 @@ const { publicHref, externalClick } = usePublicLinks();
         >
           <Gift class="h-4 w-4" aria-hidden="true" />
         </div>
-        <div>
-          <h2 class="text-sm font-semibold" style="color: var(--ink-1)">{{ t('dash.about.rebateModal.title') }}</h2>
-          <p class="text-xs text-[var(--ink-3)] mt-0.5">{{ t('dash.about.rebateModal.desc') }}</p>
-        </div>
+        <span>{{ t('dash.about.rebateModal.title') }}</span>
       </div>
     </template>
 

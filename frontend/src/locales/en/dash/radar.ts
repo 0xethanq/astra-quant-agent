@@ -1,6 +1,5 @@
 export const enRadar = {
   title: 'AI Decisions',
-  desc: 'Per-cycle market read, model proposals, and final decision',
   cycles: 'Last {n} cycles',
   cycleCount: '{n} entries',
   empty: 'No decisions yet. Check again after the next cycle.',

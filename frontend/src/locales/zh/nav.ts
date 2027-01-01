@@ -28,7 +28,6 @@ export const zhNav = {
     accountOffline: '暂时无法获取账户数据，正在重试。',
     lastSuccess: '上次更新于 {time}',
     checkAccount: '检查账户配置',
-    prepare: '选择任务后可编辑内容，发送后才会执行。',
     diagnose: '分析交易表现',
     risk_tighten: '对比风控方案',
     prompt_review: '检查提示词',

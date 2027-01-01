@@ -1,16 +1,18 @@
 <script setup lang="ts">
+import FayBanner from '../../components/base/FayBanner.vue';
 /**
  * LedgerView.vue · AstraQuant 交易台账与订单生命周期中枢
  * 包含：汇总指标 HUD、多维实时筛选工具栏、高密度等宽订单流表格、生命周期穿透抽屉与底层巡检日志
  */
 import { computed, ref, watch, onActivated, onDeactivated } from 'vue';
-import { Download, ScrollText, Landmark, Zap, Database } from 'lucide-vue-next';
+import { Download, ScrollText, Landmark, Zap, Database, RefreshCw } from 'lucide-vue-next';
 import { useDashboardStore } from '../../stores/dashboard';
 import { useLedgerPage, type LedgerFilter } from '../../composables/useLedgerPage';
 import { useI18n } from '../../composables/useI18n';
 import { useTimezone } from '../../composables/useTimezone';
 import { fmtNum, fmtSigned, fmtPct, fmtPrice, arrow, dirClass, cleanReason, fmtDate, fmtDateTime, getTzOffsetLabel, parseTime } from '../../utils/format';
 import { formatLedgerDuration, normalizeSideCode, resolveExitReasonKey, resolveStrategyKey } from '../../utils/ledgerFormat';
+import TimeAgo from '../../components/base/TimeAgo.vue';
 import BaseStat from '../../components/base/BaseStat.vue';
 import BaseEmpty from '../../components/base/BaseEmpty.vue';
 import BaseSegmented from '../../components/base/BaseSegmented.vue';
@@ -28,7 +30,7 @@ const toast = useToast();
 
 const reviewKeys = ['today', 'yesterday', 'week', 'last_week'] as const;
 type PeriodKey = typeof reviewKeys[number];
-const { snapshot, committed, loading: loadingFull, failed, cached, canExport, load, exportRows, dispose } = useLedgerPage();
+const { snapshot, committed, loading: loadingFull, failed, errorStatus, cached, canExport, load, exportRows, dispose } = useLedgerPage();
 const reviews = computed(() => snapshot.value?.reviews);
 const period = ref<PeriodKey>('week');
 const review = computed(() => reviews.value?.periods[period.value]);
@@ -236,114 +238,102 @@ const snapshotAudit = computed(() => {
 
 <template>
   <div class="w-full desk-page">
-    <!-- 无边框舒展页头 -->
-    <div class="desk-heading flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-      <div class="flex items-baseline gap-3 flex-wrap">
-        <h1 class="text-xl sm:text-2xl font-semibold tracking-tight text-[var(--ink-strong)]">
-          {{ t('dash.ledger.title') }}
-        </h1>
-        <span v-if="snapshot" class="text-3xs font-mono text-[var(--ink-3)]">
-          <span :class="allTimeScope ? 'text-[var(--warn)]' : 'text-[var(--ds-color-brand)]'">{{ allTimeScope ? t('dash.ledger.scopeAllBadge') : t('dash.ledger.scopeCycleBadge') }}</span>
-          · {{ t('dash.ledger.countRecords', undefined, { a: snapshot.total, b: snapshot.scope_total }) }}
-        </span>
+    <FayBanner scene="city">
+      <h1>{{ t('dash.ledger.title') }}</h1>
+    </FayBanner>
+    <div class="desk-heading flex items-center justify-between gap-2">
+      <div class="flex flex-col gap-1 text-3xs text-[var(--ink-3)]" role="status" aria-live="polite">
+        <template v-if="snapshot">
+          <span class="num">
+            <strong :class="allTimeScope ? 'text-[var(--warn)]' : 'text-[var(--ink-1)]'">{{ allTimeScope ? t('dash.ledger.scopeAllBadge') : t('dash.ledger.scopeCycleBadge') }}</strong>
+            · {{ t('dash.ledger.countRecords', undefined, { a: snapshot.total, b: snapshot.scope_total }) }}
+          </span>
+          <span v-if="snapshot.updated_at">
+            {{ t('dash.ledger.updated') }}
+            <TimeAgo class="sm:hidden" :time="snapshot.updated_at" />
+            <span class="hidden sm:inline">{{ fmtDateTime(snapshot.updated_at, activeTz) }}</span>
+          </span>
+        </template>
+        <span v-if="loadingFull">{{ t('dash.shell.gateLoading') }}</span>
+        <span v-if="failed && snapshot" class="text-[var(--warn)]">{{ t('dash.ledger.stale') }}</span>
+        <span v-else-if="cached">{{ t('dash.ledger.cached') }}</span>
+        <span v-if="snapshot && snapshot.health !== 'ok'" class="text-[var(--warn)]">{{ t('dash.ledger.healthWarning') }} · {{ t(`dash.ledger.health.${snapshot.health}`) }}</span>
+        <span v-if="snapshot?.unlabeled">{{ t('dash.ledger.unlabeled', undefined, { n: snapshot.unlabeled }) }}</span>
       </div>
 
-      <div class="flex items-center gap-1.5">
-        <button
-          type="button"
-          class="btn btn-quiet btn-sm text-3xs font-mono cursor-pointer inline-flex items-center gap-1.5 rounded-md transition-colors"
+      <div class="ms-auto flex items-center gap-1">
+        <button type="button" class="btn btn-quiet btn-icon sm:w-auto sm:px-2"
           :title="allTimeScope ? t('dash.ledger.loadCycleHistory') : t('dash.ledger.loadAllHistory')"
-          :disabled="loadingFull"
-          @click="toggleScope"
-        >
-          <Database class="h-3.5 w-3.5 text-[var(--ink-3)]" :class="{ 'animate-spin': loadingFull }" />
-          <span>{{ allTimeScope ? t('dash.ledger.loadCycleHistory') : t('dash.ledger.loadAllHistory') }}</span>
+          :disabled="loadingFull" @click="toggleScope">
+          <Database :size="16" aria-hidden="true" />
+          <span class="sr-only sm:not-sr-only">{{ allTimeScope ? t('dash.ledger.loadCycleHistory') : t('dash.ledger.loadAllHistory') }}</span>
         </button>
-
-        <button type="button"
-          class="btn btn-quiet btn-sm text-3xs font-mono cursor-pointer inline-flex items-center gap-1.5 rounded-md transition-colors"
-          :disabled="!canExport"
-          @click="exportCsv"
-        >
-          <Download class="h-3.5 w-3.5 text-[var(--ds-color-brand)]" />
-          <span>{{ t('dash.ledger.exportCsv') }}</span>
+        <button type="button" class="btn btn-quiet btn-icon sm:w-auto sm:px-2"
+          :title="t('dash.ledger.exportCsv')" :disabled="!canExport" @click="exportCsv">
+          <Download :size="16" aria-hidden="true" />
+          <span class="sr-only sm:not-sr-only">{{ t('dash.ledger.exportCsv') }}</span>
+        </button>
+        <button v-if="snapshot || loadingFull" type="button" class="btn btn-quiet btn-icon"
+          :title="t(failed ? 'dash.shell.gateRetry' : 'common.refresh')"
+          :aria-label="t(failed ? 'dash.shell.gateRetry' : 'common.refresh')"
+          :disabled="loadingFull" @click="refresh">
+          <RefreshCw :size="14" class="shrink-0" :class="{ 'animate-spin': loadingFull }" aria-hidden="true" />
         </button>
       </div>
     </div>
 
-    <div class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--ink-2)]" role="status" aria-live="polite">
-      <span v-if="loadingFull">{{ t('dash.shell.gateLoading') }}</span>
-      <span v-if="failed" class="text-[var(--warn)]">{{ t(snapshot ? 'dash.ledger.stale' : 'dash.ledger.loadFailed') }}</span>
-      <span v-else-if="cached">{{ t('dash.ledger.cached') }}</span>
-      <template v-if="snapshot">
-        <span>{{ t('dash.ledger.updated') }} {{ fmtDateTime(snapshot.updated_at, activeTz) }}</span>
-        <span v-if="snapshot.health !== 'ok'" class="text-[var(--warn)]">{{ t('dash.ledger.healthWarning') }} · {{ t(`dash.ledger.health.${snapshot.health}`) }}</span>
-        <span v-if="snapshot.unlabeled">{{ t('dash.ledger.unlabeled', undefined, { n: snapshot.unlabeled }) }}</span>
-      </template>
-      <button class="btn btn-ghost btn-sm" type="button" :disabled="loadingFull" @click="refresh">{{ t(failed ? 'dash.shell.gateRetry' : 'common.refresh') }}</button>
+    <div v-if="!snapshot && !loadingFull && failed" class="mb-4">
+      <div role="alert" class="state-block is-error">
+        <p class="state-title">
+          {{ store.notice === 'setup' ? t('dash.ledger.setupNeededTitle') : t('dash.ledger.serviceUnavailableTitle') }}
+        </p>
+        <p class="state-desc">
+          <template v-if="store.notice === 'setup'">
+            {{ t('dash.ledger.setupNeededDesc') }}{{ errorStatus ? ` (HTTP ${errorStatus})` : '' }}
+          </template>
+          <template v-else-if="errorStatus">
+            {{ t('dash.ledger.serviceUnavailableDesc', undefined, { status: errorStatus }) }}
+          </template>
+          <template v-else>
+            {{ t('dash.ledger.loadFailed') }}
+          </template>
+        </p>
+        <div class="mt-2 flex flex-wrap items-center justify-center gap-2">
+          <button class="btn btn-primary btn-sm" type="button" :disabled="loadingFull" @click="refresh">
+            {{ t('dash.shell.gateRetry') }}
+          </button>
+          <RouterLink v-if="store.notice === 'setup'" to="/admin/account#exchange-credentials" class="btn btn-ghost btn-sm">
+            {{ t('dash.ledger.openAccountSetup') }}
+          </RouterLink>
+          <RouterLink to="/admin/system/health" class="btn btn-ghost btn-sm">
+            {{ t('dash.ledger.openHealthCenter') }}
+          </RouterLink>
+        </div>
+      </div>
     </div>
     <template v-if="snapshot && summary">
-      <details v-if="review" class="card mb-4 p-4 overflow-x-auto">
-        <summary class="cursor-pointer">{{ t('dash.ledger.reviewTitle') }}</summary>
-        <div class="flex items-center flex-wrap gap-2 my-3">
-          <select v-model="period" class="field" :aria-label="t('dash.ledger.reviewTitle')">
-            <option v-for="key in reviewKeys" :key="key" :value="key">{{ t(`dash.ledger.periods.${key}`) }}</option>
-          </select>
-          <span class="mono">{{ review.start }} {{ snapshot.timezone }}</span>
-          <span>{{ t('dash.ledger.reviewScope', undefined, { count: reviews?.excluded ?? 0 }) }}</span>
-        </div>
-        <table v-if="review.rows.length" class="table" :aria-label="t('dash.ledger.reviewTitle')">
-          <thead><tr>
-            <th scope="col">{{ t('dash.ledger.reviewGroup') }}</th>
-            <th scope="col">{{ t('dash.ledger.reviewContext') }}</th>
-            <th scope="col">{{ t('dash.ledger.reviewWins') }}</th>
-            <th scope="col">{{ t('dash.ledger.reviewNet') }}</th>
-            <th scope="col">{{ t('dash.ledger.summary.fees') }} (USDT)</th>
-          </tr></thead>
-          <tbody>
-            <tr v-for="row in review.rows" :key="JSON.stringify([row.venue, row.mode, row.symbol, row.side, row.regime, row.exit, row.source])">
-              <th scope="row">{{ venueLabel(row.venue) }} · {{ row.mode }} · {{ row.symbol }} · {{ row.side }}</th>
-              <td>{{ row.regime }} · {{ row.exit }} ({{ row.source }})</td>
-              <td class="mono">{{ row.wins }} / {{ row.trades }}</td>
-              <td class="mono">{{ row.net }}</td>
-              <td class="mono">{{ row.fees ?? '—' }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <p v-else>{{ t('dash.ledger.reviewEmpty') }}</p>
-      </details>
       <!-- 透明策略纪元披露条：不删除、不隐藏旧版历史，并列说明起算时间与旧版归档摘要 -->
       <div
         v-if="eraResetTime && ((priorEra && priorEra.closed_count > 0) || allTimeScope)"
-        class="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-md border border-[var(--line-1)] bg-[var(--surface-2)] px-3.5 py-2.5 text-2xs font-mono text-[var(--ink-2)]"
+        class="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-[var(--line-1)] bg-[var(--surface-2)] px-3.5 py-2.5 text-2xs font-mono text-[var(--ink-2)]"
       >
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span v-if="!allTimeScope">
-            {{ t('dash.ledger.eraCycleNotice', undefined, { since: fmtDateTime(eraResetTime, activeTz) }) }}
-          </span>
-          <span v-else>
-            {{ t('dash.ledger.eraAllNotice', undefined, { n: allTimeSummary?.closed_count ?? snapshot.total, since: fmtDateTime(eraResetTime, activeTz) }) }}
-          </span>
-          <span
-            v-if="!allTimeScope && priorEra && priorEra.closed_count > 0"
-            class="font-semibold"
-            :class="priorEra.net_pnl >= 0 ? 'up' : 'down'"
-          >
-            {{ t('dash.ledger.eraPriorArchive', undefined, { n: priorEra.closed_count, pnl: fmtSigned(priorEra.net_pnl) }) }}
-          </span>
-        </div>
-        <button
-          type="button"
-          class="btn btn-quiet btn-sm shrink-0 text-3xs font-mono cursor-pointer"
-          :disabled="loadingFull"
-          @click="toggleScope"
+        <span v-if="!allTimeScope">
+          {{ t('dash.ledger.eraCycleNotice', undefined, { since: fmtDateTime(eraResetTime, activeTz) }) }}
+        </span>
+        <span v-else>
+          {{ t('dash.ledger.eraAllNotice', undefined, { n: allTimeSummary?.closed_count ?? snapshot.total, since: fmtDateTime(eraResetTime, activeTz) }) }}
+        </span>
+        <span
+          v-if="!allTimeScope && priorEra && priorEra.closed_count > 0"
+          class="font-semibold"
+          :class="priorEra.net_pnl >= 0 ? 'up' : 'down'"
         >
-          {{ allTimeScope ? t('dash.ledger.eraViewCycleAction') : t('dash.ledger.eraViewAllAction') }}
-        </button>
+          {{ t('dash.ledger.eraPriorArchive', undefined, { n: priorEra.closed_count, pnl: fmtSigned(priorEra.net_pnl) }) }}
+        </span>
       </div>
 
-      <!-- 开放式无边框 6 指标 HUD（保持 BaseStat delta-tone 契约） -->
-      <div class="mb-6 grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-x-4 gap-y-4">
+      <!-- 台账汇总（保持 BaseStat delta-tone 契约） -->
+      <div class="desk-summary mb-6 grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-x-4 gap-y-4">
         <BaseStat :bare="true" :label="t('dash.ledger.summary.total')" :value="fmtNum(summary.closed_count, 0)" />
         <BaseStat
           :bare="true"
@@ -390,6 +380,36 @@ const snapshotAudit = computed(() => {
       </div>
 
       <!-- 色调分层台账卡片 -->
+      <details v-if="review" class="card mb-4 p-4 overflow-x-auto">
+        <summary class="cursor-pointer">{{ t('dash.ledger.reviewTitle') }}</summary>
+        <div class="flex items-center flex-wrap gap-2 my-3">
+          <select v-model="period" class="field" :aria-label="t('dash.ledger.reviewTitle')">
+            <option v-for="key in reviewKeys" :key="key" :value="key">{{ t(`dash.ledger.periods.${key}`) }}</option>
+          </select>
+          <span class="mono">{{ review.start }} {{ snapshot.timezone }}</span>
+          <span>{{ t('dash.ledger.reviewScope', undefined, { count: reviews?.excluded ?? 0 }) }}</span>
+        </div>
+        <table v-if="review.rows.length" class="table" :aria-label="t('dash.ledger.reviewTitle')">
+          <thead><tr>
+            <th scope="col">{{ t('dash.ledger.reviewGroup') }}</th>
+            <th scope="col">{{ t('dash.ledger.reviewContext') }}</th>
+            <th scope="col">{{ t('dash.ledger.reviewWins') }}</th>
+            <th scope="col">{{ t('dash.ledger.reviewNet') }}</th>
+            <th scope="col">{{ t('dash.ledger.summary.fees') }} (USDT)</th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="row in review.rows" :key="JSON.stringify([row.venue, row.mode, row.symbol, row.side, row.regime, row.exit, row.source])">
+              <th scope="row">{{ venueLabel(row.venue) }} · {{ row.mode }} · {{ row.symbol }} · {{ row.side }}</th>
+              <td>{{ row.regime }} · {{ row.exit }} ({{ row.source }})</td>
+              <td class="mono">{{ row.wins }} / {{ row.trades }}</td>
+              <td class="mono">{{ row.net }}</td>
+              <td class="mono">{{ row.fees ?? '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-else>{{ t('dash.ledger.reviewEmpty') }}</p>
+      </details>
+
       <div class="dsh-card overflow-hidden">
         <!-- 筛选栏 -->
         <header :inert="loadingFull" class="dsh-card-header flex flex-wrap items-center justify-between gap-2">

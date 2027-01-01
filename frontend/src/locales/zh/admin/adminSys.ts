@@ -10,7 +10,6 @@ export const zhAdminAdminSys = {
     newPassword: '新密码（≥12 位）',
     updating: '保存中…',
     submit: '修改密码',
-    superadminHint: '可在下方列表管理其他管理员。',
   },
   users: {
     title: '账号列表',

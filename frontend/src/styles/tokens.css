@@ -1,13 +1,21 @@
 /* Design Tokens：字体、间距、圆角、字阶、暗/亮主题及金融语义色板 */
 
+/* 拉丁字母和数字随应用加载，中文沿用系统字体。 */
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2');
+}
+
 /* 1. 与主题无关的基础令牌 */
 :root {
   /* 字体 */
-  --ds-font-display: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
-    'PingFang SC', 'Noto Sans SC', sans-serif;
-  --ds-font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+  --ds-font-body: -apple-system, BlinkMacSystemFont, 'Inter Variable', 'Segoe UI', system-ui,
     'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
-  --ds-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas,
+  --ds-font-display: var(--ds-font-body);
+  --ds-font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono',
     'PingFang SC', 'Microsoft YaHei', monospace;
 
   /* 间距 */
@@ -38,13 +46,13 @@
   --sp-9: 24px;
   --sp-10: 32px;
 
-  /* 圆角体系 */
-  --r-xs: 4px;
-  --ds-radius-sm: 6px;
-  --ds-radius-input: 6px;
-  --ds-radius-media: 8px;
-  --ds-radius-panel: 8px;
-  --ds-radius-card: 8px;
+  /* 圆角体系（现代大圆角旗舰比例） */
+  --r-xs: 6px;
+  --ds-radius-sm: 8px;
+  --ds-radius-input: 8px;
+  --ds-radius-media: 12px;
+  --ds-radius-panel: 14px;
+  --ds-radius-card: 14px;
   --ds-radius-pill: 100px;
 
   /* 玻璃磨砂 */
@@ -67,23 +75,23 @@
   --text-6xl: 60px;
   --text-7xl: 76px;
 
-  /* —— 字距梯度（标题 -0.025em / 副标 -0.01em / 小标签 +0.04em）—— */
-  --track-display: -0.025em;
-  --track-title: -0.01em;
+  /* —— 字距梯度（标题 -0.04em / 副标 -0.02em / 小标签 +0.04em）—— */
+  --track-display: -0.04em;
+  --track-title: -0.02em;
   --track-body: 0;
   --track-label: 0.04em;
 
   --leading-tight: 1.25;
-  --leading-body: 1.7;
+  --leading-body: 1.6;
   --leading-dense: 1.5; /* 表格行专用 */
 
   /* —— 控件尺寸 —— */
   --r-ctl: var(--ds-radius-sm);
   --r-card: var(--ds-radius-card);
-  --r-float: 10px;
+  --r-float: 16px;
   --r-pill: var(--ds-radius-pill);
   --h-sm: 24px;
-  --h-md: 30px;
+  --h-md: 32px;
   --h-lg: 36px;
   --row-h: 44px;
 
@@ -106,119 +114,131 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* 2. 暗色主题（默认） */
+/* 2. 暗色主题（默认 · 中性炭灰画布 + 高对比单色主控 + 小菲鹅冰川蓝点缀） */
 :root,
 :root[data-theme='dark'] {
-  --ds-color-brand: #ff5e2b;
-  --ds-color-brand-deep: #e04819;
+  --ds-color-brand: #6eb3f2;
+  --ds-color-brand-deep: #4e9ae3;
+  --ds-color-spark: #f7d052;
 
-  --ds-color-text-primary: #f4f4f5;
-  --ds-color-text-secondary: #d4d4d8;
-  --ds-color-text-description: #a1a1aa;
-  --ds-color-text-placeholder: #8a8a93;
-  --ds-color-text-inverse: #09090b;
+  --ds-color-text-primary: #f5f5f5;
+  --ds-color-text-secondary: #d4d4d4;
+  --ds-color-text-description: #a3a3a3;
+  --ds-color-text-placeholder: #919191;
+  --ds-color-text-inverse: #090c12;
 
-  --ds-color-bg-page: #0a0a0b;
-  --ds-color-bg-surface-1: #111113;
-  --ds-color-bg-surface-2: #18181b;
-  --ds-color-bg-surface-3: #222226;
-  --ds-color-bg-surface-4: #27272a;
-  --ds-color-bg-surface-5: #3f3f46;
-  --ds-color-bg-overlay: rgba(10, 10, 11, 0.88);
-  --ds-color-bg-header-scrolled: rgba(10, 10, 11, 0.5);
-  --ds-color-border-header-scrolled: rgba(255, 255, 255, 0.07);
-  --ds-color-bg-surface-raised: #18181b;
-  --ds-color-bg-hover: rgba(255, 255, 255, 0.04);
-  --ds-color-bg-input: #0d0d10;
-  --ds-color-bg-input-hover: #141418;
-  --ds-color-bg-code: rgba(0, 0, 0, 0.5);
+  --ds-color-bg-page: #0d0d0d;
+  --ds-color-bg-surface-1: #141414;
+  --ds-color-bg-surface-2: #1d1d1f;
+  --ds-color-bg-surface-3: #252527;
+  --ds-color-bg-surface-4: #303033;
+  --ds-color-bg-surface-5: #454548;
+  --ds-color-bg-overlay: rgba(13, 13, 13, 0.94);
+  --ds-color-bg-header-scrolled: rgba(13, 13, 13, 0.88);
+  --ds-color-border-header-scrolled: rgba(255, 255, 255, 0.08);
+  --ds-color-bg-surface-raised: #1d1d1f;
+  --ds-color-bg-hover: rgba(255, 255, 255, 0.045);
+  --ds-color-bg-input: #111111;
+  --ds-color-bg-input-hover: #1a1a1a;
+  --ds-color-bg-code: #111111;
 
-  --ds-color-border-subtle: rgba(255, 255, 255, 0.065);
-  --ds-color-border-default: rgba(255, 255, 255, 0.095);
-  --ds-color-border-divider: rgba(255, 255, 255, 0.07);
-  --ds-color-border-hover: rgba(255, 94, 43, 0.4);
-  --ds-color-border-strong: rgba(255, 255, 255, 0.18);
+  --ds-color-border-subtle: rgba(255, 255, 255, 0.08);
+  --ds-color-border-default: rgba(255, 255, 255, 0.14);
+  --ds-color-border-divider: rgba(255, 255, 255, 0.08);
+  --ds-color-border-hover: rgba(255, 255, 255, 0.22);
+  --ds-color-border-strong: rgba(255, 255, 255, 0.24);
   --ds-color-border-secondary: rgba(255, 255, 255, 0.06);
-  --ds-color-border-input: rgba(255, 255, 255, 0.1);
-  --ds-color-border-input-focus: #ff5e2b;
+  --ds-color-border-input: rgba(255, 255, 255, 0.18);
+  --ds-color-border-input-focus: #858585;
 
   --ds-color-scrollbar: rgba(255, 255, 255, 0.15);
 
-  --ds-btn-primary-bg: #ff5e2b;
-  --ds-btn-primary-text: #ffffff;
-  --ds-btn-primary-hover-bg: #ff7347;
-  --ds-btn-secondary-bg: rgba(255, 255, 255, 0.04);
-  --ds-btn-secondary-text: #f4f4f5;
-  --ds-btn-secondary-border: rgba(255, 255, 255, 0.09);
-  --ds-btn-secondary-hover-bg: rgba(255, 255, 255, 0.08);
-  --ds-btn-secondary-hover-border: rgba(255, 255, 255, 0.18);
-  --ds-btn-ghost-hover-bg: rgba(255, 255, 255, 0.05);
+  --ds-btn-primary-bg: #f3f6fa;
+  --ds-btn-primary-text: #090c12;
+  --ds-btn-primary-hover-bg: #ffffff;
+  --ds-btn-primary-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0) 100%);
+  --ds-btn-secondary-bg: rgba(255, 255, 255, 0.045);
+  --ds-btn-secondary-text: #f5f5f5;
+  --ds-btn-secondary-border: rgba(255, 255, 255, 0.11);
+  --ds-btn-secondary-hover-bg: rgba(255, 255, 255, 0.09);
+  --ds-btn-secondary-hover-border: rgba(255, 255, 255, 0.2);
+  --ds-btn-ghost-hover-bg: rgba(255, 255, 255, 0.06);
   --ds-btn-ghost-hover-border: rgba(255, 255, 255, 0.14);
 
-  --ds-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --ds-shadow-card-hover: 0 2px 8px rgba(0, 0, 0, 0.45);
-  --ds-bg-gradient: none;
-  --ds-color-bg-sidebar: #0a0a0b;
-  --astra-shadow-float: 0 12px 32px -8px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
-  --astra-shadow-dialog: 0 20px 48px -12px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.1);
-  --astra-overlay-scrim: rgba(0, 0, 0, 0.76);
+  --ds-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.14);
+  --ds-shadow-card-hover: 0 4px 14px rgba(0, 0, 0, 0.2);
+  --ds-shadow-btn-primary: 0 1px 3px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.12);
+  --ds-shadow-seg-active: 0 1px 3px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --ds-shadow-input: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  --ds-panel-image: none;
+  --ds-color-bg-selected: var(--ds-color-bg-surface-3);
+  --ds-color-bg-sidebar: #111111;
+  --astra-shadow-float: 0 16px 40px -8px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --astra-shadow-dialog: 0 28px 64px -12px rgba(0, 0, 0, 0.84), 0 0 0 1px rgba(255, 255, 255, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --astra-overlay-scrim: rgba(0, 0, 0, 0.78);
 }
 
-/* 3. 浅色主题 */
+/* 3. 浅色主题（纯白大厂旗舰底 + 纯黑高对比主控 + 冰川蓝克制点缀） */
 :root[data-theme='light'] {
-  --ds-color-brand: #e04819;
-  --ds-color-brand-deep: #c93d12;
+  --ds-color-brand: #2563c9;
+  --ds-color-brand-deep: #1d4fb0;
+  --ds-color-spark: #d9a014;
 
-  --ds-color-text-primary: #09090b;
-  --ds-color-text-secondary: #18181b;
-  --ds-color-text-description: #52525b;
-  --ds-color-text-placeholder: #71717a;
+  --ds-color-text-primary: #0b0f17;
+  --ds-color-text-secondary: #1e2430;
+  --ds-color-text-description: #525a69;
+  --ds-color-text-placeholder: #6d7686;
   --ds-color-text-inverse: #ffffff;
 
   --ds-color-bg-page: #ffffff;
   --ds-color-bg-surface-1: #ffffff;
-  --ds-color-bg-surface-2: #fafafa;
-  --ds-color-bg-surface-3: #f4f4f5;
-  --ds-color-bg-surface-4: #e4e4e7;
-  --ds-color-bg-surface-5: #d4d4d8;
+  --ds-color-bg-surface-2: #f4f5f7;
+  --ds-color-bg-surface-3: #eaedf1;
+  --ds-color-bg-surface-4: #dfe3ea;
+  --ds-color-bg-surface-5: #cbd2dc;
   --ds-color-bg-overlay: rgba(255, 255, 255, 0.94);
-  --ds-color-bg-header-scrolled: rgba(255, 255, 255, 0.72);
-  --ds-color-border-header-scrolled: rgba(9, 9, 11, 0.06);
+  --ds-color-bg-header-scrolled: rgba(255, 255, 255, 0.84);
+  --ds-color-border-header-scrolled: rgba(11, 15, 23, 0.07);
   --ds-color-bg-surface-raised: #ffffff;
-  --ds-color-bg-hover: rgba(9, 9, 11, 0.04);
+  --ds-color-bg-hover: rgba(11, 15, 23, 0.035);
   --ds-color-bg-input: #ffffff;
   --ds-color-bg-input-hover: #fafafa;
-  --ds-color-bg-code: rgba(9, 9, 11, 0.045);
+  --ds-color-bg-code: rgba(11, 15, 23, 0.04);
   --ds-color-bg-sidebar: #ffffff;
 
-  --ds-color-border-subtle: #e4e4e7;
-  --ds-color-border-default: rgba(9, 9, 11, 0.1);
-  --ds-color-border-divider: #e4e4e7;
-  --ds-color-border-hover: rgba(224, 72, 25, 0.42);
-  --ds-color-border-strong: rgba(9, 9, 11, 0.18);
-  --ds-color-border-secondary: rgba(9, 9, 11, 0.06);
-  --ds-color-border-input: rgba(9, 9, 11, 0.14);
-  --ds-color-border-input-focus: #e04819;
+  --ds-color-border-subtle: #e9ecf0;
+  --ds-color-border-default: rgba(11, 15, 23, 0.095);
+  --ds-color-border-divider: #e9ecf0;
+  --ds-color-border-hover: rgba(0, 0, 0, 0.24);
+  --ds-color-border-strong: rgba(11, 15, 23, 0.18);
+  --ds-color-border-secondary: rgba(11, 15, 23, 0.06);
+  --ds-color-border-input: rgba(11, 15, 23, 0.13);
+  --ds-color-border-input-focus: #737373;
 
-  --ds-color-scrollbar: rgba(9, 9, 11, 0.18);
+  --ds-color-scrollbar: rgba(11, 15, 23, 0.16);
 
-  --ds-btn-primary-bg: #e04819;
+  --ds-btn-primary-bg: #0b0f17;
   --ds-btn-primary-text: #ffffff;
-  --ds-btn-primary-hover-bg: #c93d12;
+  --ds-btn-primary-hover-bg: #1e2533;
+  --ds-btn-primary-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 100%);
   --ds-btn-secondary-bg: #ffffff;
-  --ds-btn-secondary-text: #09090b;
-  --ds-btn-secondary-border: #d4d4d8;
-  --ds-btn-secondary-hover-bg: #f4f4f5;
-  --ds-btn-secondary-hover-border: #a1a1aa;
-  --ds-btn-ghost-hover-bg: rgba(9, 9, 11, 0.05);
-  --ds-btn-ghost-hover-border: rgba(9, 9, 11, 0.12);
+  --ds-btn-secondary-text: #0b0f17;
+  --ds-btn-secondary-border: #d8dce3;
+  --ds-btn-secondary-hover-bg: #f4f5f7;
+  --ds-btn-secondary-hover-border: #b8c0cc;
+  --ds-btn-ghost-hover-bg: rgba(11, 15, 23, 0.045);
+  --ds-btn-ghost-hover-border: rgba(11, 15, 23, 0.12);
 
-  --ds-shadow-card: 0 1px 2px rgba(9, 9, 11, 0.04);
-  --ds-shadow-card-hover: 0 4px 12px rgba(9, 9, 11, 0.06);
-  --ds-bg-gradient: none;
-  --astra-shadow-float: 0 12px 32px -6px rgba(9, 9, 11, 0.1), 0 0 0 1px rgba(9, 9, 11, 0.08);
-  --astra-shadow-dialog: 0 20px 48px -10px rgba(9, 9, 11, 0.16), 0 0 0 1px rgba(9, 9, 11, 0.09);
-  --astra-overlay-scrim: rgba(9, 9, 11, 0.35);
+  --ds-shadow-card: 0 1px 2px rgba(11, 15, 23, 0.03), 0 4px 12px -4px rgba(11, 15, 23, 0.025);
+  --ds-shadow-card-hover: 0 8px 20px -6px rgba(11, 15, 23, 0.07), 0 2px 6px -2px rgba(11, 15, 23, 0.03);
+  --ds-shadow-btn-primary: 0 1px 3px rgba(11, 15, 23, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --ds-shadow-seg-active: 0 1px 3px rgba(11, 15, 23, 0.08), 0 0 0 1px rgba(11, 15, 23, 0.04);
+  --ds-shadow-input: inset 0 1px 2px rgba(11, 15, 23, 0.03);
+  --ds-panel-image: linear-gradient(110deg, var(--astra-brand-bg), transparent 68%);
+  --ds-color-bg-selected: var(--ds-color-bg-surface-3);
+  --astra-shadow-float: 0 14px 36px -6px rgba(11, 15, 23, 0.1), 0 0 0 1px rgba(11, 15, 23, 0.07);
+  --astra-shadow-dialog: 0 24px 56px -10px rgba(11, 15, 23, 0.16), 0 0 0 1px rgba(11, 15, 23, 0.08);
+  --astra-overlay-scrim: rgba(11, 15, 23, 0.32);
 }
 
 /* 4. 金融语义色 */
@@ -233,8 +253,8 @@
   --astra-warn: #e0b155;
   --astra-warn-bg: rgba(224, 177, 85, 0.12);
   --astra-warn-line: rgba(224, 177, 85, 0.3);
-  --astra-brand-bg: rgba(255, 94, 43, 0.14);
-  --astra-brand-line: rgba(255, 94, 43, 0.34);
+  --astra-brand-bg: rgba(110, 179, 242, 0.11);
+  --astra-brand-line: var(--ds-color-border-strong);
 }
 :root[data-theme='light'] {
   --astra-up: #047857;
@@ -246,16 +266,16 @@
   --astra-warn: #92400e;
   --astra-warn-bg: rgba(146, 64, 14, 0.08);
   --astra-warn-line: rgba(146, 64, 14, 0.25);
-  --astra-brand-bg: rgba(224, 72, 25, 0.08);
-  --astra-brand-line: rgba(224, 72, 25, 0.28);
+  --astra-brand-bg: rgba(37, 99, 201, 0.075);
+  --astra-brand-line: var(--ds-color-border-strong);
 }
 
 /* 图表分类色板（canvas 不解析 CSS var()，canvas 侧需经 tok() 读取计算值） */
 :root,
 :root[data-theme='dark'] {
-  --chart-grid: rgba(255, 255, 255, 0.025);
+  --chart-grid: rgba(255, 255, 255, 0.03);
   --chart-grid-active: #334155;
-  --chart-crosshair-h: #3b82f6;
+  --chart-crosshair-h: #6eb3f2;
   --chart-crosshair-v: #475569;
   --chart-vwap: #06b6d4;
   --chart-ma: #f59e0b;
@@ -271,9 +291,9 @@
 }
 /* 浅色主题图表色 */
 :root[data-theme='light'] {
-  --chart-grid: rgba(15, 23, 42, 0.05);
+  --chart-grid: rgba(11, 15, 23, 0.05);
   --chart-grid-active: #cbd5e1;
-  --chart-crosshair-h: #0284c7;
+  --chart-crosshair-h: #2563c9;
   --chart-crosshair-v: #94a3b8;
   --chart-vwap: #0891b2;
   --chart-ma: #d97706;
@@ -318,16 +338,14 @@
 /* 5. 表面材质令牌 */
 :root,
 :root[data-theme='dark'] {
-  --ds-color-bg-surface-card: #111113;
-  --ds-color-bg-surface-inset: #0e0e11;
+  --ds-color-bg-surface-card: #171717;
+  --ds-color-bg-surface-inset: #101010;
   --grad-surface: none;
-  --ds-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 :root[data-theme='light'] {
   --ds-color-bg-surface-card: #ffffff;
   --ds-color-bg-surface-inset: #fafafa;
   --grad-surface: none;
-  --ds-shadow-card: 0 1px 2px rgba(9, 9, 11, 0.04);
 }
 
 /* 6. 兼容别名层（旧变量名 -> 标准令牌） */
@@ -390,9 +408,10 @@
   --shadow-card: var(--ds-shadow-card);
   --shadow-float: var(--astra-shadow-float);
   --shadow-dialog: var(--astra-shadow-dialog);
-  --ring-accent: 0 0 0 2px var(--ds-color-brand);
+  --ring-accent: 0 0 0 2px var(--ds-color-border-input-focus);
 
   /* 字体别名 */
+  --font-sans: var(--ds-font-body);
   --font-ui: var(--ds-font-body);
   --font-mono: var(--ds-font-mono);
   --font-display: var(--ds-font-display);

@@ -81,10 +81,13 @@ async function handleLogin() {
       <div class="auth-card">
         <!-- 品牌标识与标题区 -->
         <div class="auth-header">
-          <div class="auth-logo-box">
-            <img src="/favicon.svg" class="auth-logo" alt="" />
-          </div>
-          <h1 class="auth-title">{{ t('brand.name') }}</h1>
+          <img class="auth-fay" src="../../assets/fay.svg" alt="" />
+          <h1 class="auth-title">
+            <span class="auth-logo-box">
+              <img src="/favicon.svg" class="auth-logo" alt="" />
+            </span>
+            {{ t('brand.name') }}
+          </h1>
           <p class="auth-subtitle">
             <span>{{ t('admin.login.panelTitle') }}</span>
             <span class="auth-version-tag mono">{{ APP_VERSION }}</span>
@@ -177,6 +180,10 @@ async function handleLogin() {
   padding: var(--ds-space-9) var(--ds-space-6) var(--ds-space-8);
   background-color: var(--ds-color-bg-page);
   overflow: hidden;
+}
+html[data-theme='light'] .auth-page {
+  background-image: radial-gradient(color-mix(in srgb, var(--ds-color-brand) 16%, transparent) 1px, transparent 1px);
+  background-size: 24px 24px;
 }
 
 /* 顶部操作条 */
@@ -282,40 +289,54 @@ async function handleLogin() {
 
 /* 卡片本体 */
 .auth-card {
+  position: relative;
   width: 100%;
-  padding: var(--ds-space-6) var(--ds-space-5);
+  padding: 0 var(--ds-space-5) var(--ds-space-5);
   border-radius: var(--r-card);
   background: var(--ds-color-bg-surface-card);
   border: 1px solid var(--ds-color-border-default);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
 }
-
-/* 头部品牌 */
 .auth-header {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  margin-bottom: 24px;
+  position: relative;
+  display: grid;
+  justify-items: start;
+  align-content: center;
+  gap: var(--sp-2);
+  min-height: 132px;
+  padding: var(--ds-space-4) 34% var(--ds-space-4) var(--ds-space-5);
+  margin: 0 calc(-1 * var(--ds-space-5)) var(--ds-space-5);
+  background: #132647 url('../../assets/polar-sky.svg') center / 100% 100% no-repeat;
+}
+.auth-fay {
+  position: absolute;
+  bottom: 0;
+  right: 2%;
+  width: 33%;
+  max-width: 128px;
+  pointer-events: none;
 }
 .auth-logo-box {
-  width: 44px;
-  height: 44px;
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: var(--sp-1);
+  border: 1px solid rgb(255 255 255 / 22%);
+  background: rgb(255 255 255 / 10%);
   border-radius: var(--r-card);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 12px;
 }
 .auth-logo {
-  width: 40px;
-  height: 40px;
+  width: 32px;
+  height: 32px;
 }
 .auth-title {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
   font-size: var(--text-xl);
   font-weight: 600;
   letter-spacing: -0.01em;
-  color: var(--ds-color-text-primary);
+  color: #fff;
   margin: 0;
 }
 .auth-subtitle {
@@ -323,15 +344,16 @@ async function handleLogin() {
   align-items: center;
   gap: 6px;
   font-size: var(--text-base);
-  color: var(--ds-color-text-description);
+  color: #e1efff;
+  flex-wrap: wrap;
   margin-top: var(--sp-2);
 }
 .auth-version-tag {
   font-size: var(--text-4xs);
   padding: var(--sp-hair) var(--sp-2);
   border-radius: var(--r-xs);
-  background: var(--surface-2);
-  color: var(--ds-color-text-placeholder);
+  background: #243d67;
+  color: #e1efff;
 }
 
 /* 错误横幅 */
@@ -385,7 +407,7 @@ async function handleLogin() {
 .auth-input:focus {
   background: var(--ds-color-bg-input);
   border-color: var(--ds-color-border-input-focus);
-  box-shadow: 0 0 0 3px var(--astra-brand-bg);
+  box-shadow: inset 0 0 0 1px var(--ds-color-border-input-focus);
 }
 .auth-input::placeholder {
   color: var(--ds-color-text-placeholder);
@@ -431,19 +453,21 @@ async function handleLogin() {
   height: 44px;
   margin-top: 8px;
   border-radius: var(--r-ctl);
-  background: var(--ds-btn-primary-bg);
-  border: 1px solid var(--ds-btn-primary-bg);
+  background-color: var(--ds-btn-primary-bg);
+  background-image: var(--ds-btn-primary-sheen);
+  border: 1px solid transparent;
   color: var(--ds-btn-primary-text);
   font-size: var(--text-base);
   font-weight: 600;
   cursor: pointer;
-  box-shadow: none;
-  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+  box-shadow: var(--ds-shadow-btn-primary);
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
 .auth-submit-btn:hover:not(:disabled) {
-  background: var(--ds-btn-primary-hover-bg);
-  border-color: var(--ds-btn-primary-hover-bg);
-  box-shadow: none;
+  background-color: var(--ds-btn-primary-hover-bg);
+  background-image: var(--ds-btn-primary-sheen);
+  border-color: transparent;
+  box-shadow: var(--ds-shadow-btn-primary);
 }
 .auth-submit-btn:disabled {
   opacity: 0.45;
@@ -469,6 +493,8 @@ async function handleLogin() {
 }
 
 @media (max-width: 480px) {
+  .auth-title { font-size: var(--text-lg); }
+  .auth-header { padding-left: var(--ds-space-4); }
   .auth-page { padding-inline: var(--ds-space-4); }
   .auth-topbar { inset-inline: var(--ds-space-3); }
   .auth-input { font-size: var(--text-md); }

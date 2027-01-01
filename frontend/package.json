@@ -16,6 +16,7 @@
     "node": ">=24"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^6.0.2",
     "@tailwindcss/vite": "^4.3.3",
     "klinecharts": "^10.0.3",
     "lucide-vue-next": "^1.0.0",

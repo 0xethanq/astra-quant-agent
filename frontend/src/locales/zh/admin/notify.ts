@@ -39,7 +39,6 @@ export const zhAdminNotify = {
   webhookOn: '开启 Webhook 通知',
   webhookUrlLabel: 'Webhook URL（任意 JSON 回调）',
   categoriesTitle: '通知类别',
-  categoriesDesc: '选择要接收通知的事件。',
   catOpen: '开仓触发',
   catOpenDesc: '标的、方向、杠杆、价格与止盈止损',
   catClosed: '平仓提醒',

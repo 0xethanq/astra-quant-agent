@@ -97,7 +97,6 @@ export const zhAdminPolicySnapshot = {
   bandPackageHash: '配置哈希',
   bandPackageHashFoot: '含风控与路由',
   unitsTitle: '配置单元',
-  unitsDesc: '当前生效的四个配置单元',
   colUnit: '单元',
   colDetail: '关键明细',
   colEnter: '进入',

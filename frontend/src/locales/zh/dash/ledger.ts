@@ -2,6 +2,12 @@
 export const zhLedger = {
   current: '当前环境',
   stale: '刷新失败，当前显示上次结果。导出已暂停。',
+  serviceUnavailableTitle: '台账服务暂时不可用',
+  serviceUnavailableDesc: '接口返回状态 {status}，可能是后台服务正在同步或尚未就绪。你可以重试或前往系统健康中心排查。',
+  setupNeededTitle: '尚未接入交易账户',
+  setupNeededDesc: '连接交易所 API 后，成交记录、盈亏与手续费会自动同步到此处。',
+  openHealthCenter: '系统健康诊断',
+  openAccountSetup: '前往配置账户',
   cached: '正在核对上次同步的记录…',
   updated: '更新于',
   health: {
@@ -19,8 +25,7 @@ export const zhLedger = {
   breakdown: '盈利 {wins} · 亏损 {losses} · 持平或微额 {scratch}（不计入胜率）',
   unrealized: '持仓浮盈亏',
   title: '交易台账',
-  desc: '逐笔查看成交记录、盈亏来源和持仓变化。',
-  reviewTitle: '按日或按周复盘平仓交易',
+  reviewTitle: '平仓复盘',
   periods: { today: '今日', yesterday: '昨日', week: '本周', last_week: '上周' },
   reviewContext: '入场市场状态 · 离场原因（机制记录 mechanism / 推断 inferred）',
   reviewScope: '按台账范围汇总，下方筛选条件不影响统计。无效记录共 {count} 笔。',
@@ -176,9 +181,7 @@ export const zhLedger = {
   scaleOutTitle: '已执行分批止盈，余仓止损已移至保本位',
   eraCycleNotice: '仅统计 {since} 之后的记录',
   eraPriorArchive: '旧版归档：{n} 笔 · 净盈亏 {pnl} U',
-  eraViewAllAction: '查看全部历史',
   eraAllNotice: '全部历史：共 {n} 笔（含 {since} 前记录）',
-  eraViewCycleAction: '切回本期',
   attribution: {
     title: '策略与执行分析',
     strategyVersion: '策略版本',

@@ -50,11 +50,11 @@ const { setRef, onKeydown, roving } = useRovingTabs(
       :ref="setRef(idx)"
       type="button"
       role="tab"
-      class="relative shrink-0 px-3 py-2 text-sm font-medium transition-colors cursor-pointer"
+      class="relative shrink-0 rounded-full px-3 py-2 text-sm font-medium transition-colors cursor-pointer"
       :class="
         modelValue === it.key
-          ? 'text-[var(--ink-strong)]'
-          : 'text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+          ? 'text-[var(--ink-strong)] bg-[var(--ds-color-bg-selected)] ring-1 ring-inset ring-[var(--line-1)]'
+          : 'text-[var(--ink-2)] hover:text-[var(--ink-1)] hover:bg-[var(--surface-2)]'
       "
       :id="baseId ? `${baseId}-tab-${it.key}` : undefined"
       :aria-selected="modelValue === it.key"
@@ -65,20 +65,6 @@ const { setRef, onKeydown, roving } = useRovingTabs(
     >
       {{ it.label }}
       <span v-if="it.count !== undefined" class="num ml-1 text-xs" style="color: var(--ink-3)">{{ it.count }}</span>
-      <span
-        aria-hidden="true"
-        class="tab-mark absolute inset-x-2 bottom-0 h-0.5 rounded-full"
-        style="background-color: var(--accent)"
-      />
     </button>
   </div>
 </template>
-
-<style scoped>
-.tab-mark {
-  transform: scaleX(0);
-  opacity: 0;
-  transition: transform var(--dur-base) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
-}
-[aria-selected="true"] .tab-mark { transform: scaleX(1); opacity: 1; }
-</style>

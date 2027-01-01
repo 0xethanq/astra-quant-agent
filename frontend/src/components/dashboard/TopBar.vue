@@ -95,10 +95,10 @@ function go(path: string) {
     :class="{ 'is-scrolled': scrolled }"
   >
     <div class="mx-auto flex h-14 md:h-16 w-full max-w-[1600px] items-center justify-between gap-2 px-3 sm:px-6 2xl:px-8">
-      <div class="flex items-center gap-2 md:gap-4 min-w-0">
-        <RouterLink to="/" class="flex items-center gap-2 md:hidden hover:opacity-85 transition-opacity" :aria-label="t('brand.name')">
+      <div class="desk-identity flex flex-1 items-center gap-1.5 sm:gap-2 md:gap-4 min-w-0">
+        <RouterLink to="/" class="flex items-center gap-1.5 sm:gap-2 md:hidden shrink-0 hover:opacity-85 transition-opacity" :aria-label="t('brand.name')">
           <img src="/favicon.svg" alt="" class="size-7 shrink-0" />
-          <span class="max-[360px]:hidden font-bold tracking-tight text-base">Astra<span class="text-[var(--ds-color-brand)]">Quant</span></span>
+          <span class="desk-wordmark font-bold tracking-tight text-sm sm:text-base">Astra<span class="text-[var(--ds-color-brand)]">Quant</span></span>
         </RouterLink>
         <span v-if="pageTitle && (activeTabKey === 'home' || scrolled)" class="hidden md:block text-base font-semibold tracking-tight truncate">
           {{ t(pageTitle) }}
@@ -106,7 +106,7 @@ function go(path: string) {
         <EditionSwitcher compact />
       </div>
 
-      <!-- 右侧：当前提示词 · 轨迹 / 管理员更新提醒 · 设置弹层 -->
+      <!-- 右侧：当前提示词 · 轨迹（移动端收进设置弹层防顶栏拥挤）/ 管理员更新提醒 · 后台管理 · 设置弹层 -->
       <div class="flex items-center gap-1 sm:gap-2.5 shrink-0">
         <div class="flex items-center gap-0.5">
           <!-- 仅对已登录管理员显示更新提醒，避免未登录游客误跳登录页 -->
@@ -114,38 +114,49 @@ function go(path: string) {
             v-if="showAdminUpdatePill"
             type="button"
             class="inline-flex h-8 items-center gap-1.5 rounded-lg border-0 px-2 sm:px-2.5 text-3xs font-semibold cursor-pointer transition-colors bg-[var(--warn-bg)] text-[var(--warn)] hover:bg-[var(--surface-2)]"
+            :aria-label="t('dash.shell.updateTooltip', undefined, { version: latestVersion })"
             :title="t('dash.shell.updateTooltip', undefined, { version: latestVersion })"
             @click="router.push('/admin/system/version')"
           >
             <ArrowUpCircle class="h-3.5 w-3.5" />
             <span class="hidden sm:inline">{{ t('dash.shell.updateAvailable') }}</span>
-            <span class="num text-4xs font-mono">v{{ latestVersion }}</span>
+            <span class="hidden sm:inline num text-4xs font-mono">v{{ latestVersion }}</span>
           </button>
 
-          <!-- 当前提示词透视入口（替换顶栏内联运行状态） -->
+          <!-- 当前提示词透视入口（桌面/平板直出，手机窄屏收进设置菜单） -->
           <button
             type="button"
-            class="inline-flex h-8 w-8 sm:w-auto items-center justify-center gap-1.5 rounded-lg border-0 px-0 sm:px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent hover:bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-strong)]"
+            class="hidden sm:inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border-0 px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent hover:bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-strong)]"
             :title="t('nav.actions.promptPeek')"
             :aria-label="t('nav.actions.promptPeek')"
             @click="peekOpen = true"
           >
             <Eye class="h-3.5 w-3.5 text-[var(--ink-3)]" aria-hidden="true" />
-            <span class="hidden sm:inline">{{ t('nav.actions.promptPeek') }}</span>
+            <span class="hidden lg:inline">{{ t('nav.actions.promptPeek') }}</span>
           </button>
 
-          <!-- 运行记录与决策轨迹入口 -->
+          <!-- 运行记录与决策轨迹入口（桌面/平板直出，手机窄屏收进设置菜单） -->
           <button
             type="button"
-            class="inline-flex h-8 w-8 sm:w-auto items-center justify-center gap-1.5 rounded-lg border-0 px-0 sm:px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent hover:bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-strong)]"
+            class="hidden sm:inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border-0 px-2.5 text-3xs font-medium cursor-pointer transition-colors bg-transparent hover:bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-strong)]"
             :title="t('dash.shell.trajectoryBtn')"
             :aria-label="t('dash.shell.trajectoryBtn')"
             @click="trajectoryOpen = true"
           >
             <Activity class="h-3.5 w-3.5 text-[var(--ink-3)]" aria-hidden="true" />
-            <span class="hidden sm:inline">{{ t('dash.shell.trajectoryBtn') }}</span>
+            <span class="hidden lg:inline">{{ t('dash.shell.trajectoryBtn') }}</span>
           </button>
         </div>
+
+        <RouterLink
+          to="/admin"
+          class="inline-flex md:hidden h-8 shrink-0 items-center justify-center gap-1 rounded-full border border-[var(--line-2)] px-2.5 text-3xs font-medium whitespace-nowrap no-underline transition-colors bg-[var(--surface-2)] text-[var(--ink-strong)] hover:border-[var(--line-1)] hover:bg-[var(--surface-3)]"
+          :title="t('nav.actions.console')"
+          :aria-label="t('nav.actions.console')"
+        >
+          <ConsoleWindow :size="14" :stroke-width="1.8" aria-hidden="true" />
+          <span class="max-[340px]:hidden" :class="{ 'max-[400px]:hidden': showAdminUpdatePill }">{{ t('nav.actions.console') }}</span>
+        </RouterLink>
 
         <WorkspaceSearch />
         <SettingsPopover />
@@ -158,6 +169,10 @@ function go(path: string) {
 </template>
 
 <style scoped>
+.desk-identity { container-type: inline-size; }
+@container (max-width: 240px) {
+  .desk-wordmark { display: none; }
+}
 .desk-rail {
   position: sticky;
   top: 0;
@@ -169,7 +184,8 @@ function go(path: string) {
   height: 100dvh;
   overflow-y: auto;
   padding: 0 12px 16px;
-  background: var(--surface-1);
+  background: var(--surface-sidebar);
+  border-right: 1px solid var(--ds-color-border-subtle);
 }
 .rail-brand, .rail-link {
   display: flex;
@@ -181,7 +197,7 @@ function go(path: string) {
 }
 .rail-brand {
   min-height: 64px;
-  margin-bottom: 20px;
+  margin-bottom: 16px;
   font-size: var(--text-lg);
   font-weight: 700;
   letter-spacing: -.04em;
@@ -189,19 +205,36 @@ function go(path: string) {
   color: var(--ink-strong);
 }
 .rail-link {
+  position: relative;
   width: 100%;
-  min-height: 42px;
+  min-height: 40px;
   margin-block: 4px;
+  border: 1px solid transparent;
   border-radius: var(--r-card);
   cursor: pointer;
   color: var(--ink-2);
   font-size: var(--text-sm);
-  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
 }
 .rail-link :deep(svg) { flex-shrink: 0; }
 .rail-link:hover { background: var(--surface-2); color: var(--ink-strong); }
-.rail-link[aria-current] { color: var(--ink-strong); background: var(--astra-brand-bg); }
+.rail-link[aria-current] {
+  color: var(--ink-strong);
+  background: var(--ds-color-bg-selected);
+}
 .rail-link[aria-current] :deep(svg) { color: var(--ds-color-brand); }
+@media (min-width: 1024px) {
+  .desk-rail:not(.compact) .rail-link[aria-current]::after {
+    content: '';
+    position: absolute;
+    right: var(--ds-space-3);
+    width: 10px;
+    height: 12px;
+    background: var(--ds-color-spark);
+    clip-path: polygon(50% 0, 64% 36%, 100% 50%, 64% 64%, 50% 100%, 36% 64%, 0 50%, 36% 36%);
+  }
+  .desk-rail:not(.compact) .rail-link[aria-current] { padding-right: var(--ds-space-5); }
+}
 .rail-toggle { margin-top: 16px; }
 .compact { width: 68px; }
 .compact .rail-label { display: none; }

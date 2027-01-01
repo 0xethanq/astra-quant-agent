@@ -58,7 +58,7 @@ git log --oneline --grep="第.*刀" -- frontend/package-lock.json → 0
 > 2026-12-28 (v1.6.3)：给 `frontend/package.json` 的 `scripts` 增加零依赖 `"perf:audit": "vite build && node scripts/bundle-report.mjs --budget"`。**依赖清单零变动**（无增、无删、无换版本），基线哈希随之更新。
 
 `frontend/package.json` 的 `dependencies`：
-`@tailwindcss/vite` `lucide-vue-next` `pinia` `tailwindcss` `vue`
+`@fontsource-variable/inter` `@tailwindcss/vite` `lucide-vue-next` `pinia` `tailwindcss` `vue`
 `vue-router` `klinecharts`
 
 > 本测试只锁"依赖清单不变"，**不锁版本号写法**——
@@ -88,8 +88,8 @@ BASELINE: dict[str, str] = {
     "backend/requirements.txt":
         "fcb6c397cdaf2e710aa5c1d303dd5e42a524f81e71f7b8c566e2c37d57e38a7e",
     "frontend/package.json":
-        # 2026-12-28 更新 (v1.6.3)：仅在 scripts 中新增零依赖 `perf:audit` 命令，依赖清单无变动。
-        "e3431d79a8b343b728a62d0ac149777d3bab95d67a67334563ebacf40430e356",
+        # 2027-01-01 新增 @fontsource-variable/inter ^6.0.2，随前端打包 Inter 可变字体。
+        "7ca31471d4685dd533e02532bad445b200bb0c42d71c35aaa8f7cdedcaa26d3e",
 }
 
 

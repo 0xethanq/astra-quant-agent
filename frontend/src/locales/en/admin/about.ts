@@ -8,7 +8,6 @@ export const enAdminAbout = {
   runtime: "Runtime:",
   repoLink: "View source on GitHub",
   componentsTitle: "Component versions",
-  componentsSub: "Running components",
   securityUpdate: "Stable releases",
   syncGap: "Update status",
   upToDate: "No update available",
@@ -46,7 +45,6 @@ export const enAdminAbout = {
 
   // ── Exchange sign-up channels ──
   channelsTitle: 'Sign-up channels',
-  channelsSub: 'Account opening & fee binding',
   channelsLead: 'Register via the links below to bind exchange rebates.',
   channelOpen: 'Sign-up link',
   channelUnset: 'Not configured',

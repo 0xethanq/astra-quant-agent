@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, provide, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
-import { AlertTriangle, Loader2, RefreshCw } from 'lucide-vue-next';
+import { computed, defineAsyncComponent, nextTick, provide, watch } from 'vue';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
+import { AlertTriangle, ArrowLeft, Loader2, RefreshCw } from 'lucide-vue-next';
 import PageHeader from '../../components/admin/PageHeader.vue';
 import BaseTabs from '../../components/base/BaseTabs.vue';
 import BaseLoadingAnnounce from '../../components/base/BaseLoadingAnnounce.vue';
@@ -82,22 +82,42 @@ watch(
   { immediate: true },
 );
 
+const fromStrategy = computed(() => route.query.from === 'strategy');
+
+watch(
+  [() => route.hash, () => config.value, () => activeTab.value],
+  ([hash, cfg, tab]) => {
+    if (hash === '#exchange-credentials' && cfg && tab === 'venues') {
+      void nextTick(() => {
+        const el = document.getElementById('exchange-credentials');
+        if (!el) return;
+        const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+      });
+    }
+  },
+  { immediate: true },
+);
+
 watch(activeTab, (next) => {
   const targetPath = ACCOUNT_TAB_PATHS[next];
   if (route.path !== targetPath || route.query.tab !== undefined) {
-    void router.replace({ path: targetPath, query: stripTabQuery() });
+    void router.replace({ path: targetPath, query: stripTabQuery(), hash: route.hash });
   }
 });
 </script>
 
 <template>
   <div class="sc">
-    <PageHeader :title="t('nav.admin.account')">
+    <PageHeader :compact="!fromStrategy" :title="t('nav.admin.account')">
       <template #actions>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="loading" @click="refreshAccount">
+        <RouterLink v-if="fromStrategy" to="/admin/strategy" class="btn btn-ghost btn-sm">
+          <ArrowLeft :size="14" aria-hidden="true" />
+          <span>{{ t('admin.shell.backToStrategy') }}</span>
+        </RouterLink>
+        <button type="button" class="btn btn-quiet btn-icon" :aria-label="t('common.refresh')" :title="t('common.refresh')" :disabled="loading" @click="refreshAccount">
           <Loader2 v-if="loading && config" :size="14" class="animate-spin shrink-0" />
           <RefreshCw v-else :size="14" />
-          <span>{{ t('common.refresh') }}</span>
         </button>
       </template>
     </PageHeader>

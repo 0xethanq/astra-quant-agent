@@ -20,8 +20,10 @@ const {
   closeReady,
   closing,
   confirmClose,
+  goToCredentials,
   loadPositions,
   manualClose,
+  okxLinked,
   openClose,
   saveManualClose,
   snapshot,
@@ -56,17 +58,27 @@ const {
         </button>
       </template>
 
-      <p
+      <div
         v-if="snapshotState"
         class="sc-loading"
         :class="{ 'is-error': snapshotError }"
         :role="snapshotError ? 'alert' : 'status'"
         aria-live="polite"
       >
-        <Loader2 v-if="!snapshotError" :size="12" class="animate-spin shrink-0" aria-hidden="true" />
-        <AlertTriangle v-else :size="12" aria-hidden="true" />
-        {{ snapshotState }}
-      </p>
+        <div class="sc-loading-line">
+          <Loader2 v-if="!snapshotError" :size="12" class="animate-spin shrink-0" aria-hidden="true" />
+          <AlertTriangle v-else :size="12" class="shrink-0" aria-hidden="true" />
+          <span>{{ snapshotState }}</span>
+        </div>
+        <button
+          v-if="snapshotError && !okxLinked"
+          type="button"
+          class="btn btn-primary btn-sm"
+          @click="goToCredentials"
+        >
+          {{ t('admin.shell.configureExchange') }}
+        </button>
+      </div>
 
       <p v-else-if="snapshot" class="sc-snap-meta">
         <span class="label-caps">{{ t('admin.security.envWord') }}</span>
@@ -248,10 +260,16 @@ const {
 }
 .sc-loading {
   display: flex;
-  align-items: center;
-  gap: var(--sp-3);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ds-space-3);
   font-size: var(--text-base);
   color: var(--ds-color-text-description);
+}
+.sc-loading-line {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
 }
 .sc-loading.is-error {
   color: var(--down);

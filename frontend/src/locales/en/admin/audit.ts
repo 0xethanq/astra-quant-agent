@@ -7,7 +7,6 @@ export const enAdminAudit = {
   searchPlaceholder: "Search actions, results, accounts or details",
   refresh: "Refresh",
   entries: "entries",
-  rowHint: "Select a record to view its JSON.",
   colTimestamp: "Timestamp",
   colAction: "Action",
   colStatus: "Result",

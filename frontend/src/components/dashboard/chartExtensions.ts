@@ -157,7 +157,7 @@ export function registerChartExtensions(mod: Pick<KLineChartsModule, 'registerIn
           },
           styles: {
             size: 11,
-            family: 'JetBrains Mono, monospace',
+            family: 'ui-monospace, monospace',
             weight: 'bold',
             color: '#FFFFFF',
             backgroundColor: badgeBg,

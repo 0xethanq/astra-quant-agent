@@ -161,12 +161,11 @@ const bandFacts = computed(() => {
 
 <template>
   <div class="ab">
-    <PageHeader :embedded="props.embedded" :title="t('admin.about.title')">
+    <PageHeader compact :embedded="props.embedded" :title="t('admin.about.title')">
       <template #actions>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="loading" @click="load">
+        <button type="button" class="btn btn-quiet btn-icon" :aria-label="t('common.refresh')" :title="t('common.refresh')" :disabled="loading" @click="load">
           <Loader2 v-if="loading && loaded" :size="14" class="animate-spin shrink-0" />
           <RefreshCw v-else :size="14" />
-          <span>{{ t('common.refresh') }}</span>
         </button>
       </template>
     </PageHeader>
@@ -260,7 +259,6 @@ const bandFacts = computed(() => {
           <section class="card">
             <header class="card-head">
               <h2 class="card-title">{{ t('admin.about.componentsTitle') }}</h2>
-              <span class="card-sub">{{ t('admin.about.componentsSub') }}</span>
             </header>
 
             <BaseEmpty v-if="!(about.components || []).length" :text="t('common.noRecords')" />
@@ -278,7 +276,6 @@ const bandFacts = computed(() => {
         <section v-if="channelRows.length" class="card ab-channels">
           <header class="card-head">
             <h2 class="card-title"><Link2 :size="14" />{{ t('admin.about.channelsTitle') }}</h2>
-            <span class="card-sub">{{ t('admin.about.channelsSub') }}</span>
           </header>
 
           <p class="ab-channels-lead">{{ t('admin.about.channelsLead') }}</p>

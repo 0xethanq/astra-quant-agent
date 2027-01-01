@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FayBanner from '../../components/base/FayBanner.vue';
 import ShareLink from '../../components/base/ShareLink.vue';
 /**
  * RadarView.vue · AstraQuant AI 投委会决策推演与审计大盘
@@ -103,19 +104,18 @@ function actionsOf(c: DashboardDecisionCycle) {
 
 <template>
   <div class="w-full desk-page">
-    <!-- 无边框舒展页头 + 留白间距遥测 -->
-    <div class="desk-heading flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-      <div class="flex flex-wrap items-baseline gap-3">
-        <h1 class="text-xl sm:text-2xl font-semibold tracking-tight text-[var(--ink-strong)]">
-          {{ t('dash.radar.title') }}
-        </h1>
-        <ShareLink />
+    <FayBanner scene="orbit">
+      <h1>{{ t('dash.radar.title') }}</h1>
+    </FayBanner>
+    <div class="desk-heading flex items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-3">
         <span class="text-3xs font-mono text-[var(--ink-3)]">
           {{ t('dash.radar.cycles', undefined, { n: history.length }) }}
         </span>
       </div>
+      <ShareLink class="lg:order-last" />
 
-      <!-- AI 决策健康行内遥测带（纯间距留白，去掉竖线分隔） -->
+      <!-- AI 决策健康状态 -->
       <div v-if="aiHealth" class="flex flex-wrap items-center gap-x-5 gap-y-2 text-3xs font-mono text-[var(--ink-3)]">
         <span class="inline-flex items-center gap-1.5">
           <span>{{ t('dash.radar.health.decisionAge') }}:</span>
@@ -149,11 +149,11 @@ function actionsOf(c: DashboardDecisionCycle) {
             <button type="button"
               v-for="c in grp.items"
               :key="c.time"
-              class="group flex w-full cursor-pointer items-start gap-2 sm:gap-5 px-4 sm:px-6 py-4 text-left transition-colors hover:bg-[var(--surface-2)]/50"
+              class="decision-row group flex w-full cursor-pointer items-start gap-2 sm:gap-5 px-4 sm:px-6 py-4 text-left transition-colors hover:bg-[var(--surface-2)]/50"
               @click="selected = c"
             >
               <!-- 决策时钟 -->
-              <div class="shrink-0 w-12 sm:w-16 pt-0.5">
+              <div class="decision-time shrink-0 w-12 sm:w-16 pt-0.5">
                 <span class="num font-mono text-sm font-bold text-[var(--ink-strong)] block">{{ hm(c) }}</span>
               </div>
 
@@ -196,3 +196,25 @@ function actionsOf(c: DashboardDecisionCycle) {
     </DataGate>
   </div>
 </template>
+
+<style scoped>
+.decision-row + .decision-row { border-top: 1px solid var(--line-2); }
+@media (min-width: 640px) {
+  .decision-time {
+    align-self: stretch;
+    position: relative;
+    border-right: 1px solid var(--astra-brand-line);
+  }
+  .decision-time::after {
+    content: '';
+    position: absolute;
+    right: -4px;
+    top: var(--sp-5);
+    width: 7px;
+    height: 7px;
+    border-radius: var(--r-pill);
+    background: var(--brand);
+    box-shadow: 0 0 0 4px var(--brand-bg);
+  }
+}
+</style>

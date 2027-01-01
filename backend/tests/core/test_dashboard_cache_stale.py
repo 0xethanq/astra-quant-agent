@@ -14,6 +14,7 @@
 """
 
 import unittest
+from datetime import datetime
 from unittest.mock import patch
 
 import astra_backend.dashboard_cache as dc
@@ -49,7 +50,10 @@ class StaleFallbackTest(unittest.TestCase):
     def test_failed_query_keeps_last_known_good_and_flags_it_stale(self):
         """★ 失败 ⇒ **不零覆盖**；且 `is_stale` 必须被**显式**改真（拷贝自带上一次的值）。"""
         self.old["is_stale"] = False           # 上次成功载荷本就带 False ⇒ 最危险的情形
-        self._cycle(_state(balance_ok=False))
+        attempted_at = datetime(2027, 1, 1, 0, 0, 1, tzinfo=dc.get_business_timezone())
+        with patch.object(dc, "datetime") as clock:
+            clock.datetime.now.return_value = attempted_at
+            self._cycle(_state(balance_ok=False))
         out = dc.CACHE_DATA
         self.assertEqual(out["account"], {"equity": 12345.0}, "已知良好数据**不得**被零覆盖")
         self.assertIs(out["is_stale"], True, "陈旧标记必须显式置真，否则前端看不出是旧数据")
@@ -58,7 +62,7 @@ class StaleFallbackTest(unittest.TestCase):
         self.assertIs(health["partial"], True)
         self.assertEqual(health["last_success_at"], "2026-09-20 08:00:00 (北京时间)",
                          "保留**上次成功**时间，而不是本次尝试时间")
-        self.assertEqual(health["attempted_at"][:4], "2026", "本次尝试时间另存")
+        self.assertEqual(health["attempted_at"], attempted_at.isoformat(), "本次尝试时间另存")
         self.assertEqual(health["message"], None, "非凭据问题 ⇒ 不给 NOT READY 文案")
 
     def test_not_configured_is_labelled_and_explained(self):

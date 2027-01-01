@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /** KPI 指标单元（左内边距 px-4 对齐卡片头与 .fact 的 16px 左轨） */
-import { ref, useId } from 'vue';
+import { computed, ref, useId } from 'vue';
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     label: string;
     value: string;
@@ -14,6 +14,13 @@ withDefaults(
   }>(),
   { deltaTone: 'muted', hero: false, bare: false },
 );
+
+const displayParts = computed(() => {
+  if (props.hero && /\s+U$/.test(props.value)) {
+    return { main: props.value.replace(/\s+U$/, ''), suffix: 'U' };
+  }
+  return { main: props.value, suffix: '' };
+});
 
 const showHint = ref(false);
 const hintId = useId();
@@ -33,6 +40,7 @@ const toneVar = {
     :title="hint"
   >
     <div class="stat-label flex min-w-0 items-center justify-between gap-1">
+      <slot name="icon" />
       <span class="truncate text-3xs font-medium text-[var(--ink-3)]">{{ label }}</span>
       <!-- 目标说明段由 v-if 控制挂载，仅展开时输出 aria-controls 避免悬空引用 -->
       <button
@@ -50,9 +58,9 @@ const toneVar = {
 
     <div class="stat-reading flex min-w-0 flex-wrap items-baseline gap-2" :class="bare ? '' : 'justify-between'">
       <span
-        class="num font-mono truncate leading-none tracking-tight text-[var(--ink-strong)]"
-        :class="hero ? 'text-3xl sm:text-4xl font-bold' : 'text-lg sm:text-xl font-semibold'"
-      >{{ value }}</span>
+        class="stat-num num truncate leading-none text-[var(--ink-strong)]"
+        :class="hero ? 'text-3xl sm:text-4xl font-bold tracking-[-0.035em]' : 'text-lg sm:text-xl font-semibold tracking-[-0.02em]'"
+      >{{ displayParts.main }}<span v-if="displayParts.suffix" class="ml-1.5 text-sm sm:text-base font-medium tracking-normal text-[var(--ink-3)]"> {{ displayParts.suffix }}</span></span>
       <div v-if="delta || $slots.extra" class="flex flex-wrap max-w-full min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
         <span v-if="delta" class="num font-mono text-3xs font-semibold" :style="{ color: toneVar[deltaTone] }">{{ delta }}</span>
         <slot name="extra" />
@@ -66,6 +74,9 @@ const toneVar = {
 </template>
 
 <style scoped>
+.stat-num {
+  font-family: var(--ds-font-display);
+}
 .kpi-hint {
   position: relative;
   display: inline-flex;

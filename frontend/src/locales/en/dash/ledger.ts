@@ -1,6 +1,12 @@
 export const enLedger = {
   current: 'Current',
   stale: 'Refresh failed. Showing previous results. Exports are paused.',
+  serviceUnavailableTitle: 'Ledger service temporarily unavailable',
+  serviceUnavailableDesc: 'The ledger endpoint returned HTTP {status}. Retry or inspect System Health for diagnostics.',
+  setupNeededTitle: 'Exchange account not connected',
+  setupNeededDesc: 'Connect your exchange API credentials to sync fills, realized P&L, and fees.',
+  openHealthCenter: 'System health diagnostics',
+  openAccountSetup: 'Configure account',
   cached: 'Checking the last synced records…',
   updated: 'Updated',
   health: {
@@ -18,8 +24,7 @@ export const enLedger = {
   breakdown: 'Wins {wins} · Losses {losses} · Flat or dust {scratch} (excluded from win rate)',
   unrealized: 'Open P&L',
   title: 'Trade Ledger',
-  desc: 'Per-trade fills, attribution and replayable history',
-  reviewTitle: 'Daily and weekly trade reviews',
+  reviewTitle: 'Closed trade review',
   periods: { today: 'Today', yesterday: 'Yesterday', week: 'This week', last_week: 'Last week' },
   reviewContext: 'Entry regime · exit reason (mechanism / inferred)',
   reviewScope: 'Totals cover the selected ledger period and ignore the filters below. Invalid records: {count}.',
@@ -175,9 +180,7 @@ export const enLedger = {
   scaleOutTitle: 'Partial profit taken; remaining position SL moved to breakeven',
   eraCycleNotice: 'Showing trades since {since}',
   eraPriorArchive: 'Prior archive: {n} trades · Net PnL {pnl} U',
-  eraViewAllAction: 'View All History',
   eraAllNotice: 'All history: {n} trades (including before {since})',
-  eraViewCycleAction: 'Current Cycle',
   attribution: {
     title: 'Strategy & Execution Attribution',
     strategyVersion: 'Strategy Version',

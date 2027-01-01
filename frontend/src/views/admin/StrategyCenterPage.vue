@@ -261,14 +261,15 @@ onMounted(loadState);
 
 <template>
   <div class="st-page">
-    <PageHeader
-      :title="t('admin.strategy.title')"
-      :description="t('admin.strategy.desc')"
-    >
+    <PageHeader :title="t('admin.strategy.title')">
       <template #actions>
         <div class="st-header-actions">
           <div class="st-header-switch">
             <span class="st-switch-label">{{ t('admin.strategy.kpiEngineState') }}</span>
+            <span v-if="!auth.isSuperadmin" class="badge" role="status"
+              :title="t('admin.strategy.readonlyNotice')" :aria-label="t('admin.strategy.readonlyNotice')">
+              {{ t('admin.shell.readOnly') }}
+            </span>
             <BaseSwitch
               :modelValue="!isPaused"
               :disabled="!auth.isSuperadmin || togglingPause"
@@ -276,30 +277,25 @@ onMounted(loadState);
               @update:modelValue="(allow: boolean) => toggleGlobalPause(!allow)"
             />
           </div>
-          <button type="button" class="btn btn-ghost btn-sm" @click="importInitialUrl = ''; importInitialJson = ''; importModalOpen = true">
+          <button type="button" class="btn btn-quiet btn-sm st-shortcut" :title="t('admin.strategy.hubImportBtn')" :aria-label="t('admin.strategy.hubImportBtn')" @click="importInitialUrl = ''; importInitialJson = ''; importModalOpen = true">
             <Upload :size="14" aria-hidden="true" />
             <span>{{ t('admin.strategy.hubImportBtn') }}</span>
           </button>
           <button
             v-if="communityHubHref"
             type="button"
-            class="btn btn-ghost btn-sm"
+            class="btn btn-quiet btn-sm st-shortcut" :title="t('admin.strategy.hubCatalogBtn')" :aria-label="t('admin.strategy.hubCatalogBtn')"
             @click="catalogDrawerOpen = true"
           >
             <Compass :size="14" aria-hidden="true" />
             <span>{{ t('admin.strategy.hubCatalogBtn') }}</span>
           </button>
-          <button type="button" class="btn btn-ghost btn-sm" @click="loadState">
+          <button type="button" class="btn btn-quiet btn-icon" :title="t('admin.strategy.refreshBtn')" :aria-label="t('admin.strategy.refreshBtn')" :disabled="loading" @click="loadState">
             <RefreshCw :size="14" :class="{ 'animate-spin shrink-0': loading }" />
-            <span>{{ t('admin.strategy.refreshBtn') }}</span>
           </button>
         </div>
       </template>
     </PageHeader>
-
-    <p v-if="!auth.isSuperadmin" role="status" class="st-readonly">
-      {{ t('admin.strategy.readonlyNotice') }}
-    </p>
 
     <BaseLoadingAnnounce :loading="loading" />
 
@@ -501,6 +497,7 @@ onMounted(loadState);
 }
 .st-header-actions {
   display: flex;
+  width: 100%;
   align-items: center;
   gap: var(--ds-space-3);
   flex-wrap: wrap;
@@ -513,15 +510,6 @@ onMounted(loadState);
 .st-switch-label {
   font-size: var(--text-xs);
   color: var(--ds-color-text-description);
-}
-.st-readonly {
-  margin: 0;
-  padding: var(--sp-4) var(--ds-space-3);
-  border: 1px solid var(--warn-line);
-  border-radius: var(--r-ctl);
-  background-color: var(--warn-bg);
-  color: var(--warn);
-  font-size: var(--text-xs);
 }
 .st-kpi-strip {
   display: grid;
@@ -573,5 +561,13 @@ onMounted(loadState);
 @media (max-width: 960px) {
   .st-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .st-header-actions { gap: var(--ds-space-2); }
+}
+@media (max-width: 767px) {
+  .st-header-switch { margin-inline-end: auto; }
+  .st-header-actions { gap: var(--ds-space-1); }
+}
+@media (max-width: 480px) {
+  .st-shortcut { padding-inline: var(--ds-space-2); }
+  .st-shortcut span { display: none; }
 }
 </style>

@@ -72,11 +72,11 @@ const { publicHref, externalClick } = usePublicLinks();
       v-if="canSwitch"
       ref="trigger"
       type="button"
-      class="inline-flex min-h-[var(--h-sm)] h-7 items-center gap-1 rounded-md border px-2 text-xs font-mono font-semibold cursor-pointer transition-colors"
+      class="inline-flex min-h-[var(--h-sm)] h-7 items-center gap-1 rounded-full border px-2 sm:px-2.5 text-3xs sm:text-xs font-mono font-semibold cursor-pointer transition-colors"
       :class="[
         compact ? 'max-w-[116px]' : '',
         open
-          ? 'bg-[var(--surface-2)] border-[var(--ds-color-brand)] text-[var(--ink-strong)]'
+          ? 'bg-[var(--surface-2)] border-[var(--ds-color-border-strong)] text-[var(--ink-strong)]'
           : 'bg-[var(--surface-2)] border-[var(--line-2)] text-[var(--ink-2)] hover:border-[var(--line-1)] hover:text-[var(--ink-strong)]',
       ]"
       :aria-expanded="open"

@@ -11,7 +11,7 @@ import { useI18n } from '../../composables/useI18n';
 const { t } = useI18n();
 import { useApi } from '../../composables/useApi';
 import { useAuthStore } from '../../stores/auth';
-import { Zap, RefreshCw, Loader2, ScanLine, QrCode, AlertTriangle, Send, Save,
+import { ChevronDown, Zap, RefreshCw, Loader2, ScanLine, QrCode, AlertTriangle, Send, Save,
   ArrowUpRight, CheckCircle2, ShieldCheck, Brain, OctagonAlert, Clock, Radio, CalendarClock } from 'lucide-vue-next';
 import BaseLoadingAnnounce from '../../components/base/BaseLoadingAnnounce.vue';
 
@@ -382,12 +382,11 @@ onBeforeUnmount(closeQqModal)
 
 <template>
   <div class="nf">
-    <PageHeader :title="t('nav.admin.notify')">
+    <PageHeader compact :title="t('nav.admin.notify')">
       <template #actions>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="loading" @click="loadConfig()">
+        <button type="button" class="btn btn-quiet btn-icon" :aria-label="t('common.refresh')" :title="t('common.refresh')" :disabled="loading" @click="loadConfig()">
           <Loader2 v-if="loading && config" :size="14" class="animate-spin shrink-0" />
           <RefreshCw v-else :size="14" />
-          <span>{{ t('common.refresh') }}</span>
         </button>
       </template>
     </PageHeader>
@@ -546,15 +545,14 @@ onBeforeUnmount(closeQqModal)
         </section>
 
         <!-- ══ 通知类别 ══ -->
-        <section class="card">
-          <header class="card-head">
-            <div>
-              <h2 class="card-title">{{ t('admin.notify.categoriesTitle') }}</h2>
-              <p class="card-sub">{{ t('admin.notify.categoriesDesc') }}</p>
-            </div>
-            <span class="badge mono">{{ categories.length }}</span>
-          </header>
-
+        <details class="card nf-categories">
+          <summary class="card-head cursor-pointer">
+            <span class="card-title">{{ t('admin.notify.categoriesTitle') }}</span>
+            <span class="flex items-center gap-2">
+              <span class="badge mono">{{ categories.length }}</span>
+              <ChevronDown :size="16" aria-hidden="true" />
+            </span>
+          </summary>
           <div class="nf-cats">
             <article v-for="cat in categories" :key="cat.key" class="nf-cat">
               <span class="icon-box"><component :is="cat.icon" :size="14" /></span>
@@ -567,7 +565,7 @@ onBeforeUnmount(closeQqModal)
               </div>
             </article>
           </div>
-        </section>
+        </details>
 
         <!-- ══ 每日简报 ══ -->
         <section class="card">
@@ -799,6 +797,8 @@ onBeforeUnmount(closeQqModal)
 }
 
 /* ══ 类别 ══ */
+.nf-categories:not([open]) > summary { border-bottom: 0; }
+.nf-categories[open] > summary svg { transform: rotate(180deg); }
 .nf-cats {
   display: grid;
   grid-template-columns: 1fr;

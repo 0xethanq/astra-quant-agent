@@ -27,7 +27,6 @@ export const enNav = {
     accountOffline: 'Account data is temporarily unavailable. Retrying.',
     lastSuccess: 'Last updated {time}',
     checkAccount: 'Check account settings',
-    prepare: 'Choose a task to edit the request before sending it.',
     diagnose: 'Review performance',
     risk_tighten: 'Compare risk limits',
     prompt_review: 'Review prompts',

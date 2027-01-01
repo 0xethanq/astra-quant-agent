@@ -8,7 +8,6 @@ export const zhAdminAbout = {
   runtime: "运行环境",
   repoLink: "GitHub 源码",
   componentsTitle: "组件版本",
-  componentsSub: "当前运行组件",
   securityUpdate: "版本更新",
   syncGap: "状态",
   upToDate: "已是最新",
@@ -46,7 +45,6 @@ export const zhAdminAbout = {
 
   // ── 注册/返佣通道 ──
   channelsTitle: '注册通道',
-  channelsSub: '开户与费率绑定入口',
   channelsLead: '通过下方入口注册可绑定对应交易所返佣。',
   channelOpen: '注册入口',
   channelUnset: '未配置',

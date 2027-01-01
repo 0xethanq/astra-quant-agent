@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 偏好弹层：主题 / 语言 / 色盲配色 —— 收进一个 ⚙，顶栏不再散落按钮 */
 import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue';
-import { SlidersHorizontal, BookOpen, LayoutDashboard, Gift, Info, Github, ExternalLink } from 'lucide-vue-next';
+import { SlidersHorizontal, BookOpen, LayoutDashboard, Gift, Info, Github, ExternalLink, Eye, Activity } from 'lucide-vue-next';
 import { useRouter } from 'vue-router';
 import { useUi } from '../../composables/useUi';
 import { useI18n } from '../../composables/useI18n';
@@ -24,7 +24,7 @@ const THEME_OPTIONS = computed(() => [
 ]);
 
 const router = useRouter();
-const { aboutOpen, rebateOpen } = useUi();
+const { aboutOpen, rebateOpen, peekOpen, trajectoryOpen } = useUi();
 const repoHref = computed(() => editionState.repo_url || OFFICIAL_REPO);
 const open = ref(false);
 const trigger = ref<HTMLElement | null>(null);
@@ -121,6 +121,12 @@ onBeforeUnmount(() => {
           </label>
           <div class="border-t pt-2" style="border-color: var(--line-1)">
             <p class="form-label mb-1">{{ t('dash.shell.settings.goto') }}</p>
+            <button type="button" class="flex sm:hidden w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-[var(--surface-3)]" style="color: var(--ink-1)" @click="open = false; peekOpen = true">
+              <Eye class="h-4 w-4" style="color: var(--ink-3)" aria-hidden="true" />{{ t('nav.actions.promptPeek') }}
+            </button>
+            <button type="button" class="flex sm:hidden w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-[var(--surface-3)]" style="color: var(--ink-1)" @click="open = false; trajectoryOpen = true">
+              <Activity class="h-4 w-4" style="color: var(--ink-3)" aria-hidden="true" />{{ t('dash.shell.trajectoryBtn') }}
+            </button>
             <button type="button" class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-[var(--surface-3)]" style="color: var(--ink-1)" @click="open = false; router.push('/docs')">
               <BookOpen class="h-4 w-4" style="color: var(--ink-3)" />{{ t('nav.actions.docs') }}
             </button>

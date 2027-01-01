@@ -97,7 +97,6 @@ export const enAdminPolicySnapshot = {
   bandPackageHash: 'Package hash',
   bandPackageHashFoot: 'Full policy identity including risk and routing',
   unitsTitle: 'The four strategy units',
-  unitsDesc: 'Four configuration units in the active policy',
   colUnit: 'Unit',
   colDetail: 'Key detail',
   colEnter: 'Open',

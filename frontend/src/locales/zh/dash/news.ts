@@ -1,7 +1,6 @@
 /** 市场快讯文案（中文） */
 export const zhNews = {
   title: '市场快讯',
-  desc: '市场事件与宏观快讯',
   band: {
     title: '账户多空比',
     desc: '大户持仓多空比',
@@ -84,7 +83,6 @@ export const zhNews = {
     jumpLatest: '查看最新 r{rev}',
     missing: '未找到分享的事件版本。',
     title: '市场事件',
-    desc: '汇总媒体报道、官方声明和链上数据',
     window24h: '近 24 小时',
     window7d: '近 7 天',
     wakeupOn: '事件重评已启用',

@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, ref, useId } from 'vue';
 import {
   Check,
   Download,
+  Ellipsis,
+  History,
   MessageSquare,
   Pencil,
   Pin,
@@ -31,6 +33,8 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const searchQuery = ref('');
+const actionsPanelId = useId();
+const actionsId = ref('');
 const editingId = ref('');
 const editingTitle = ref('');
 const editInputRef = ref<HTMLInputElement | null>(null);
@@ -48,6 +52,7 @@ const filteredSessions = computed(() => {
 });
 
 function startRename(sess: any) {
+  actionsId.value = '';
   editingId.value = String(sess.id);
   editingTitle.value = String(sess.title || '');
   nextTick(() => {
@@ -61,6 +66,15 @@ function cancelRename() {
   editingId.value = '';
   editingTitle.value = '';
 }
+
+function dismissAction() {
+  if (editingId.value) cancelRename();
+  else if (actionsId.value) actionsId.value = '';
+  else return false;
+  return true;
+}
+
+defineExpose({ dismissAction });
 
 function commitRename(sessionId: string) {
   const clean = editingTitle.value.trim();
@@ -78,11 +92,15 @@ function isRunning(sess: any): boolean {
 <template>
   <aside class="ag-sess-rail" :aria-label="t('admin.agent.historyDrawerAria')">
     <header class="ag-sess-head">
-      <span class="ag-sess-title">{{ t('admin.agent.sessionsTitle') }}</span>
+      <h2 class="ag-sess-title">
+        <History :size="17" aria-hidden="true" />
+        {{ t('admin.agent.sessionsTitle') }}
+      </h2>
       <div class="ag-sess-actions">
         <button
           type="button"
-          class="btn btn-primary btn-sm"
+          v-if="sessions.length"
+          class="btn btn-ghost"
           @click="emit('create')"
         >
           <Plus :size="13" />
@@ -90,7 +108,7 @@ function isRunning(sess: any): boolean {
         </button>
         <button
           type="button"
-          class="btn btn-quiet btn-icon btn-sm"
+          class="btn btn-quiet btn-icon"
           :aria-label="t('admin.agent.closeHistoryDrawer')"
           :title="t('admin.agent.closeHistoryDrawer')"
           @click="emit('close')"
@@ -100,10 +118,11 @@ function isRunning(sess: any): boolean {
       </div>
     </header>
 
-    <div class="ag-sess-search-wrap">
+    <div v-if="sessions.length" class="ag-sess-search-wrap">
       <Search :size="13" class="ag-sess-search-icon" />
       <input
         v-model="searchQuery"
+        @input="actionsId = ''"
         type="search"
         class="ag-sess-search"
         :aria-label="t('admin.agent.sessionSearchPlaceholder')"
@@ -112,15 +131,22 @@ function isRunning(sess: any): boolean {
     </div>
 
     <div class="ag-sess-list scroll-area">
-      <p v-if="!filteredSessions.length" class="ag-sess-empty">
-        {{ searchQuery.trim() ? t('admin.agent.sessionSearchEmpty') : t('admin.agent.sessionsEmpty') }}
+      <div v-if="!sessions.length" class="ag-sess-empty">
+        <img src="../../../assets/fay-inspect.svg" alt="" width="76" height="76" />
+        <p>{{ t('admin.agent.sessionsEmpty') }}</p>
+        <button type="button" class="btn btn-primary" @click="emit('create')">
+          <Plus :size="14" /> {{ t('admin.agent.newSession') }}
+        </button>
+      </div>
+      <p v-else-if="!filteredSessions.length" class="ag-sess-empty" role="status">
+        {{ t('admin.agent.sessionSearchEmpty') }}
       </p>
 
       <div
         v-for="sess in filteredSessions"
         :key="sess.id"
         class="ag-sess-row"
-        :class="{ 'is-active': sess.id === props.activeSessionId, 'is-pinned': sess.pinned }"
+        :class="{ 'is-active': sess.id === props.activeSessionId }"
       >
         <template v-if="editingId === sess.id">
           <input
@@ -131,11 +157,10 @@ function isRunning(sess: any): boolean {
             class="field ag-sess-edit-input"
             :aria-label="t('admin.agent.renameSessionAria')"
             @keydown.enter.prevent="commitRename(sess.id)"
-            @keydown.escape.prevent="cancelRename"
           />
           <button
             type="button"
-            class="btn btn-quiet btn-icon btn-sm"
+            class="btn btn-quiet btn-icon"
             :aria-label="t('common.save')"
             @click="commitRename(sess.id)"
           >
@@ -143,7 +168,7 @@ function isRunning(sess: any): boolean {
           </button>
           <button
             type="button"
-            class="btn btn-quiet btn-icon btn-sm"
+            class="btn btn-quiet btn-icon"
             :aria-label="t('common.cancel')"
             @click="cancelRename"
           >
@@ -155,6 +180,8 @@ function isRunning(sess: any): boolean {
           <button
             type="button"
             class="ag-sess-select"
+            :aria-current="sess.id === props.activeSessionId ? 'true' : undefined"
+            :title="sess.title || t('admin.agent.sessionDefaultTitle')"
             @click="emit('select', sess.id)"
           >
             <span v-if="isRunning(sess)" class="ag-sess-pulse" :title="t('admin.agent.sessionRunningBadge')" />
@@ -170,10 +197,20 @@ function isRunning(sess: any): boolean {
             </span>
           </button>
 
-          <div class="ag-sess-row-ops">
+          <button
+            type="button"
+            class="btn btn-quiet btn-icon"
+            :aria-label="t('common.more') + ' · ' + (sess.title || t('admin.agent.sessionDefaultTitle'))"
+            :aria-expanded="actionsId === sess.id"
+            :aria-controls="actionsId === sess.id ? actionsPanelId : undefined"
+            @click="actionsId = actionsId === sess.id ? '' : sess.id"
+          >
+            <Ellipsis :size="16" />
+          </button>
+          <div v-if="actionsId === sess.id" :id="actionsPanelId" class="ag-sess-row-ops">
             <button
               type="button"
-              class="btn btn-quiet btn-icon btn-sm"
+              class="btn btn-quiet btn-icon"
               :aria-label="sess.pinned ? t('admin.agent.unpinSessionAria') : t('admin.agent.pinSessionAria')"
               :title="sess.pinned ? t('admin.agent.unpinSessionAria') : t('admin.agent.pinSessionAria')"
               @click.stop="emit('toggle-pin', { sessionId: sess.id, pinned: !sess.pinned })"
@@ -182,7 +219,7 @@ function isRunning(sess: any): boolean {
             </button>
             <button
               type="button"
-              class="btn btn-quiet btn-icon btn-sm"
+              class="btn btn-quiet btn-icon"
               :aria-label="t('admin.agent.renameSessionAria')"
               :title="t('admin.agent.renameSessionAria')"
               @click.stop="startRename(sess)"
@@ -191,7 +228,7 @@ function isRunning(sess: any): boolean {
             </button>
             <button
               type="button"
-              class="btn btn-quiet btn-icon btn-sm"
+              class="btn btn-quiet btn-icon"
               :aria-label="t('admin.agent.exportSessionAria')"
               :title="t('admin.agent.exportSessionAria')"
               @click.stop="emit('export', sess.id)"
@@ -200,7 +237,7 @@ function isRunning(sess: any): boolean {
             </button>
             <button
               type="button"
-              class="btn btn-quiet btn-icon btn-sm is-danger"
+              class="btn btn-quiet btn-icon is-danger"
               :aria-label="t('admin.agent.deleteSessionAria')"
               :title="t('admin.agent.deleteSessionTitle')"
               @click.stop="emit('delete', sess.id)"
@@ -216,130 +253,108 @@ function isRunning(sess: any): boolean {
 
 <style scoped>
 .ag-sess-rail {
-  width: 264px;
-  flex: 0 0 264px;
-  height: 100%;
-  min-height: 0;
   display: flex;
   flex-direction: column;
+  width: 100%;
+  min-width: 0;
   background-color: var(--ds-color-bg-surface-1);
-  border-right: 1px solid var(--ds-color-border-subtle);
-  overflow: hidden;
+}
+.ag-sess-head, .ag-sess-title, .ag-sess-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
 }
 .ag-sess-head {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: var(--ds-space-2);
-  padding: var(--sp-3) var(--ds-space-3);
-  min-height: 44px;
-  border-bottom: 1px solid var(--ds-color-border-subtle);
   flex-shrink: 0;
+  padding: var(--ds-space-4) var(--ds-space-3) var(--ds-space-3) var(--ds-space-4);
 }
 .ag-sess-title {
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--ds-color-text-primary);
+  font-size: var(--text-md);
+  color: var(--ink-strong);
 }
-.ag-sess-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-1);
-}
+.ag-sess-title svg { color: var(--ink-2); }
 .ag-sess-search-wrap {
   position: relative;
   display: flex;
   align-items: center;
-  padding: var(--sp-3) var(--ds-space-3);
-  border-bottom: 1px solid var(--ds-color-border-subtle);
+  margin: 0 var(--ds-space-3) var(--ds-space-1);
   flex-shrink: 0;
 }
 .ag-sess-search-icon {
   position: absolute;
-  left: 20px;
-  color: var(--ds-color-text-placeholder);
+  left: var(--ds-space-3);
+  color: var(--ink-3);
   pointer-events: none;
 }
 .ag-sess-search {
   width: 100%;
-  height: 30px;
-  padding: 0 var(--sp-3) 0 32px;
+  height: var(--h-lg);
+  padding: 0 var(--ds-space-3) 0 var(--ds-space-6);
   border-radius: var(--r-ctl);
-  border: 1px solid var(--ds-color-border-default);
-  background-color: var(--ds-color-bg-surface-inset);
-  color: var(--ds-color-text-primary);
-  font-size: var(--text-xs);
-  outline: none;
-}
-.ag-sess-search:focus {
-  border-color: var(--ds-color-brand);
+  border: 1px solid var(--line-1);
+  background: var(--surface-input);
+  color: var(--ink-strong);
+  font-size: var(--text-sm);
 }
 .ag-sess-list {
-  flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: var(--sp-3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
+  padding: var(--ds-space-2) var(--ds-space-3) max(var(--ds-space-3), env(safe-area-inset-bottom));
 }
 .ag-sess-empty {
-  padding: var(--ds-space-4);
-  margin: 0;
-  font-size: var(--text-xs);
-  line-height: 1.55;
-  color: var(--ds-color-text-description);
-  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-3) 0 var(--ds-space-5);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
 }
+.ag-sess-empty img { border-radius: 50%; }
+.ag-sess-empty button { border-radius: var(--r-pill); }
 .ag-sess-row {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--sp-1);
-  padding: var(--sp-1) var(--sp-2);
+  padding: var(--sp-2);
   border-radius: var(--r-ctl);
   border: 1px solid transparent;
-  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
 .ag-sess-row:hover {
-  background-color: var(--ds-color-bg-surface-inset);
+  background-color: var(--ds-color-bg-hover);
 }
 .ag-sess-row.is-active {
-  background-color: var(--astra-brand-bg);
-  border-color: var(--accent-line);
+  background-color: var(--ds-color-bg-selected);
+  border-color: var(--line-2);
+}
+.ag-sess-select,
+.ag-sess-edit-input {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-sm);
 }
 .ag-sess-select {
-  width: 100%;
-  min-width: 0;
-  min-height: 30px;
+  min-height: var(--h-md);
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
-  padding: var(--sp-1) var(--sp-2);
-  font-size: var(--text-xs);
-  color: var(--ds-color-text-primary);
+  gap: var(--ds-space-2);
+  padding: 0 var(--ds-space-2);
   text-align: left;
-  background: transparent;
-  border: 0;
+  color: var(--ink-1);
   cursor: pointer;
 }
+.ag-sess-select[aria-current] { color: var(--ink-strong); font-weight: 600; }
+.ag-sess-select > svg { color: var(--ink-2); }
 .ag-sess-row-ops {
-  display: none;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--sp-1);
-  padding-bottom: var(--sp-1);
-}
-.ag-sess-row:hover .ag-sess-row-ops,
-.ag-sess-row.is-active .ag-sess-row-ops,
-.ag-sess-row:focus-within .ag-sess-row-ops {
-  display: flex;
-}
-.ag-sess-edit-input {
   width: 100%;
-  height: 28px;
-  font-size: var(--text-xs);
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ds-space-2);
 }
+.ag-sess-select > .ag-sess-pin-icon,
 .ag-sess-pin-icon {
   color: var(--ds-color-brand);
 }
@@ -370,18 +385,10 @@ function isRunning(sess: any): boolean {
   justify-content: center;
   flex-shrink: 0;
 }
-@media (max-width: 1120px) {
-  .ag-sess-rail {
-    width: 100%;
-    flex: 1;
-    height: 100%;
-    border-right: 1px solid var(--ds-color-border-default);
-  }
-  .ag-sess-head {
-    padding-top: max(var(--sp-3), env(safe-area-inset-top));
-  }
-  .ag-sess-list {
-    padding-bottom: max(var(--ds-space-4), env(safe-area-inset-bottom));
-  }
+@media (max-width: 639px) {
+  .ag-sess-head { padding-top: var(--ds-space-3); }
+  .ag-sess-search, .ag-sess-edit-input { font-size: var(--text-md); }
+  .ag-sess-select, .ag-sess-rail .btn { min-height: var(--h-lg); }
+  .ag-sess-rail .btn-icon { min-width: var(--h-lg); }
 }
 </style>

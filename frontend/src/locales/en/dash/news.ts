@@ -1,6 +1,5 @@
 export const enNews = {
   title: 'Market News',
-  desc: 'Market events and macro news',
   band: {
     title: 'Account long/short ratio',
     desc: 'Account long/short ratio breakdown',
@@ -83,7 +82,6 @@ export const enNews = {
     jumpLatest: 'Latest r{rev}',
     missing: 'Shared event version unavailable.',
     title: 'Market events',
-    desc: 'Media, official notices & on-chain checks',
     window24h: '24h',
     window7d: '7d',
     wakeupOn: 'Event wakeup on',

@@ -409,11 +409,16 @@ onMounted(loadPromptDetails);
 }
 .st-profile-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--ds-space-3);
   padding: var(--ds-space-3) 0;
   border-bottom: 1px solid var(--ds-color-border-subtle);
+}
+.st-profile-row > .wb-setting-meta {
+  flex: 1 1 240px;
+  min-width: 0;
 }
 .st-profile-row:last-child {
   border-bottom: 0;
@@ -433,6 +438,7 @@ onMounted(loadPromptDetails);
   display: flex;
   align-items: center;
   gap: var(--ds-space-2);
+  flex-wrap: wrap;
   flex-shrink: 0;
 }
 .st-clone-bar {
@@ -440,6 +446,25 @@ onMounted(loadPromptDetails);
   align-items: center;
   gap: var(--ds-space-2);
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+.st-clone-bar .field {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+@media (max-width: 767px) {
+  .st-profile-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .st-row-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .st-clone-bar {
+    width: 100%;
+  }
 }
 .st-mod-card {
   display: flex;
