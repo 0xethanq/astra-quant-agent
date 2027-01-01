@@ -57,7 +57,7 @@ export const adminGroups: { key: string; labelKey: string; items: NavItem[] }[] 
         labelKey: 'nav.admin.strategy',
         path: '/admin/strategy',
         icon: Strategy,
-        alias: 'strategy suite factors plaza risk council prompt evolution schedule pause jobs 策略 因子库 套件广场 风控 投委会 提示词 自进化 时段 暂停 定时任务',
+        alias: 'strategy suite run shadow primary replay backtest factors plaza risk council prompt evolution schedule pause jobs 策略 策略运行 影子 多策略 主跑 切换 套件 市场 回测 历史回测 因子库 套件广场 风控 投委会 提示词 自进化 时段 暂停 定时任务',
         component: 'StrategyCenterPage',
       },
       {

@@ -30,6 +30,7 @@ class ArmSpec:
     adverse_conflict_first: bool = True
     slippage_mult: Decimal = Decimal("1")
     delay_minutes: int = 0
+    passive_distance: str | None = None
 
 
 DEFAULT_ARMS: tuple[ArmSpec, ...] = (

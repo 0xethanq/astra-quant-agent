@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
-import BaseSparkline from '../../../components/base/BaseSparkline.vue';
 import { useApi } from '../../../composables/useApi';
 import { useConfirm } from '../../../composables/useConfirm';
 import { useI18n } from '../../../composables/useI18n';
 import { useTimezone } from '../../../composables/useTimezone';
 import { useToast } from '../../../composables/useToast';
 import { fmtDateTime } from '../../../utils/format';
+import StrategyDraftForm from './StrategyDraftForm.vue';
 import StrategyReviewPanel from './StrategyReviewPanel.vue';
 import WorkbenchCloneModal, { type CloneSubmitPayload } from './WorkbenchCloneModal.vue';
 import WorkbenchEffectiveSettingsCard from './WorkbenchEffectiveSettingsCard.vue';
@@ -20,18 +20,14 @@ const StrategyPackageExportModal = defineAsyncComponent(() => import('./Strategy
 import type { PackageKind, StrategyRules } from './strategyHubLogic';
 import {
   buildAskAgentVersionQuery,
-  extractEquitySeries,
   favoritesFirst,
   matchesReplay,
-  formatSignedNumber,
-  formatSignedPct,
   formatSignedR,
   parseRiskOverridesInput,
   replayArmKey,
   regimeRows,
   replayWindow,
   utcReplayDay,
-  shadowArmStatusClass,
   improvementDraft,
   type RecordedReview,
   type StrategyReview,
@@ -54,7 +50,8 @@ const props = defineProps<{
   appliedRules?: StrategyRules | null;
 }>();
 const showResearchSections = computed(() => !props.sectionMode || props.sectionMode === 'research');
-const showPublishSections = computed(() => !props.sectionMode || props.sectionMode === 'publish');
+const reviewLabId = ref('');
+const showPublishSections = computed(() => props.sectionMode === 'publish' || Boolean(reviewLabId.value));
 const emit = defineEmits<{
   (e: 'changed'): void;
   (e: 'import-reviewed'): void;
@@ -73,21 +70,13 @@ const graduation = ref<FeatureGraduationReport | null>(null);
 const whatIfReport = ref<WhatIfExitReport | null>(null);
 const runtimeDiag = ref<RuntimeDiagnosticsPayload | null>(null);
 const runningWhatIf = ref(false);
-const stoppingArmId = ref('');
 const riskOverridesInput = ref('');
 const job = ref<ReplayJob>();
 const busy = ref(false);
 const pollingJob = ref(false);
 const loadError = ref('');
 
-const name = ref('');
-const parentVersionId = ref('');
-const hypothesis = ref('');
-const cadence = ref(0);
-
-const councilEnabled = ref(false);
-const promptInstruction = ref('');
-const draftRiskOverridesInput = ref('');
+const draftForm = ref<InstanceType<typeof StrategyDraftForm>>();
 const exportModalOpen = ref(false);
 const exportKind = ref<PackageKind>('strategy');
 const exportTargetId = ref('');
@@ -199,7 +188,6 @@ function historyActionClass(action?: string) {
   if (action === 'release_upgrade' || action === 'migrate') return '';
   return 'badge-up';
 }
-const shadowEquitySeries = computed(() => extractEquitySeries(state.value?.shadow?.equity_curve));
 const hasAccountRiskRows = computed(() => Object.keys(accountRiskState.value?.overrides || {}).length > 0);
 
 let poll: ReturnType<typeof setTimeout> | undefined;
@@ -270,39 +258,12 @@ async function draftFromReview(review: RecordedReview) {
   if (!draft) return toast.err(t('admin.strategy.reviewError'));
   if (!await ask({ title: t('admin.strategy.draftFromReview'), desc: t('admin.strategy.draftScope') })) return;
   if (!mounted || !props.isSuperadmin || snapshot !== state.value || busy.value) return;
-  name.value = draft.name;
-  parentVersionId.value = draft.parent;
-  hypothesis.value = draft.hypothesis;
-  document.getElementById('strategy-hypothesis')?.focus();
+  draftForm.value?.prefill(draft);
 }
 
-function saveVersion() {
-  return perform(async () => {
-    const parsedRisk = parseRiskOverridesInput(draftRiskOverridesInput.value);
-    const version = await api(`${root}/versions`, {
-      method: 'POST',
-      body: JSON.stringify({
-        name: name.value.trim(),
-        mode: 'llm_portfolio_v2',
-        schema_version: 'llm_portfolio_v2',
-        prompt_instruction: promptInstruction.value.trim() || null,
-        counter_4h_policy: 'llm_decides',
-        council_enabled: councilEnabled.value,
-        cadence_minutes: cadence.value || null,
-        exit_policy: 'managed',
-        parent_version_id: parentVersionId.value || null,
-        hypothesis: hypothesis.value.trim() || null,
-        ...(parsedRisk ? { risk_overrides: parsedRisk } : {}),
-      }),
-    }) as { id: string };
-    selected.value = version.id;
-    name.value = '';
-    hypothesis.value = '';
-    promptInstruction.value = '';
-    draftRiskOverridesInput.value = '';
-    await load();
-    toast.ok(t('admin.strategy.workbenchSaved'));
-  });
+function onDraftSaved(id: string) {
+  selected.value = id;
+  void perform(load);
 }
 
 function openExportModal(kind: PackageKind, id: string, displayName: string) {
@@ -362,7 +323,6 @@ watch(
   { immediate: true },
 );
 
-const reviewLabId = ref('');
 watch([() => state.value?.account_scope, () => chosen.value?.id], () => { reviewLabId.value = ''; });
 
 async function activate(review: StrategyReview) {
@@ -552,66 +512,6 @@ function openReplayAttribution(jobId: string) {
   });
 }
 
-function startShadow() {
-  return perform(async () => {
-    if (!props.isSuperadmin || !selected.value || !state.value) return;
-    if (!await confirmModelRun(t('admin.strategy.workbenchShadowTitle'), [selected.value])) return;
-    await api(`${root}/shadow/start`, {
-      method: 'POST',
-      body: JSON.stringify({
-        account_scope: state.value.account_scope,
-        candidate_version_id: selected.value,
-        replace: true,
-      }),
-    });
-    await load();
-    emit('changed');
-    toast.ok(t('admin.strategy.savedToast'));
-  });
-}
-
-function stopShadow() {
-  return perform(async () => {
-    if (!props.isSuperadmin) return;
-    await api(`${root}/shadow/stop`, { method: 'POST' });
-    await load();
-    emit('changed');
-    toast.ok(t('admin.strategy.savedToast'));
-  });
-}
-
-function startShadowArmNow() {
-  return perform(async () => {
-    if (!props.isSuperadmin || !selected.value || !state.value) return;
-    if (!await confirmModelRun(t('admin.strategy.workbenchShadowTitle'), [selected.value])) return;
-    await api(`${root}/shadow/arms`, {
-      method: 'POST',
-      body: JSON.stringify({
-        account_scope: state.value.account_scope,
-        candidate_version_id: selected.value,
-      }),
-    });
-    await load();
-    emit('changed');
-    toast.ok(t('admin.strategy.savedToast'));
-  });
-}
-
-function stopShadowArmNow(armId: string) {
-  return perform(async () => {
-    if (!props.isSuperadmin || !armId) return;
-    stoppingArmId.value = armId;
-    try {
-      await api(`${root}/shadow/arms/${encodeURIComponent(armId)}/stop`, { method: 'POST' });
-      await load();
-      emit('changed');
-      toast.ok(t('admin.strategy.savedToast'));
-    } finally {
-      stoppingArmId.value = '';
-    }
-  });
-}
-
 const whatIfLimit = ref(100);
 const whatIfCostBps = ref(12);
 const applyingWhatIfPolicy = ref('');
@@ -709,7 +609,6 @@ onUnmounted(() => {
         </div>
         <div class="workshop-hero-actions">
           <a v-if="showResearchSections && sectionMode !== 'research'" href="#strategy-replay" class="btn btn-ghost btn-sm">{{ t('admin.strategy.workbenchBacktest') }}</a>
-          <a v-if="showResearchSections" href="#strategy-shadow" class="btn btn-ghost btn-sm">{{ t('admin.strategy.workbenchShadowTitle') }}</a>
           <RouterLink v-if="chosen" class="btn btn-ghost btn-sm"
             :to="{ path: '/admin/agent', query: { prompt: t('admin.strategy.hubResearchDraft', undefined, { id: chosen.id }) } }">
             {{ t('admin.strategy.hubResearchReview') }}
@@ -934,58 +833,7 @@ onUnmounted(() => {
     <section v-if="isSuperadmin && showResearchSections" class="card workshop-panel">
       <h2>{{ t('admin.strategy.workbenchNew') }} · {{ t('admin.strategy.workbenchMode.llm_portfolio_v2') }}</h2>
       <p class="workshop-muted">{{ t('admin.strategy.aiOnlyExecution') }}</p>
-      <form class="workshop-fields" @submit.prevent="saveVersion">
-        <label class="workshop-field">
-          {{ t('admin.strategy.workbenchName') }}
-          <input v-model="name" class="field" maxlength="80" required />
-        </label>
-        <label class="workshop-field">
-          {{ t('admin.strategy.workbenchParent') }}
-          <select v-model="parentVersionId" class="field" :aria-label="t('admin.strategy.workbenchParent')">
-            <option value="">{{ t('admin.strategy.workbenchParentNone') }}</option>
-            <option v-for="v in state?.versions || []" :key="v.id" :value="v.id">
-              {{ v.name }} · {{ v.id.slice(0, 8) }}
-            </option>
-          </select>
-        </label>
-        <label class="workshop-field">
-          {{ t('admin.strategy.workbenchSchedule') }}
-          <select v-model.number="cadence" class="field" :aria-label="t('admin.strategy.workbenchSchedule')">
-            <option :value="0">{{ t('admin.strategy.workbenchDefault') }}</option>
-            <option v-for="minutes in [15, 30, 60, 120, 240]" :key="minutes" :value="minutes">
-              {{ t('admin.strategy.workbenchCadence', undefined, { minutes }) }}
-            </option>
-          </select>
-        </label>
-        <label class="workshop-field workshop-wide">
-          {{ t('admin.strategy.workbenchHypothesis') }}
-          <input id="strategy-hypothesis" v-model="hypothesis" class="field" maxlength="500" :placeholder="t('admin.strategy.workbenchHypothesisPlaceholder')" />
-        </label>
-        <label class="workshop-field workshop-wide">
-          {{ t('admin.strategy.workbenchPrompt') }}
-          <textarea v-model="promptInstruction" class="field mono" rows="3" maxlength="4000" />
-        </label>
-        <label class="workshop-field workshop-wide">
-          {{ t('admin.strategy.workbenchRiskOverridesJson') }}
-          <textarea
-            v-model="draftRiskOverridesInput"
-            class="field mono"
-            rows="2"
-            autocomplete="off"
-            spellcheck="false"
-            :placeholder="t('admin.strategy.workbenchRiskOverridesHint')"
-          />
-        </label>
-        <label class="workshop-wide">
-          <input v-model="councilEnabled" type="checkbox" />
-          {{ t('admin.strategy.workbenchCouncilEnable') }}
-        </label>
-        <div class="workshop-actions workshop-wide">
-          <button type="submit" class="btn btn-primary" :disabled="busy || !name.trim()">
-            {{ t('admin.strategy.workbenchSave') }}
-          </button>
-        </div>
-      </form>
+      <StrategyDraftForm ref="draftForm" :versions="state?.versions || []" :busy="busy" @saved="onDraftSaved" />
     </section>
 
     <!-- Account Risk Overrides -->
@@ -1291,121 +1139,6 @@ onUnmounted(() => {
       :is-superadmin="isSuperadmin"
       :live-forward-ai="runtimeDiag?.live_forward_ai_attribution || null"
     />
-
-    <!-- Parallel Shadow Runner -->
-    <section id="strategy-shadow" v-if="state && showPublishSections" class="card workshop-panel">
-      <div class="workshop-actions">
-        <div>
-          <h2>{{ t('admin.strategy.workbenchShadowTitle') }}</h2>
-          <p class="workshop-muted">{{ t('admin.strategy.workbenchShadowDesc') }}</p>
-        </div>
-        <div v-if="isSuperadmin" class="workshop-actions">
-          <button type="button" class="btn btn-primary btn-sm" :disabled="busy || !selected" @click="startShadow">
-            {{ t('admin.strategy.workbenchShadowStart') }}
-          </button>
-          <button type="button" class="btn btn-ghost btn-sm" :disabled="busy || !selected" @click="startShadowArmNow">
-            {{ t('admin.strategy.workbenchShadowAddArm') }}
-          </button>
-          <button
-            v-if="state.shadow?.status === 'active'"
-            type="button"
-            class="btn btn-ghost btn-sm"
-            :disabled="busy"
-            @click="stopShadow"
-          >
-            {{ t('admin.strategy.workbenchShadowStop') }}
-          </button>
-        </div>
-      </div>
-
-      <template v-if="state.shadow">
-        <div class="workshop-actions">
-          <span class="badge mono" :class="state.shadow.status === 'active' ? 'badge-up' : 'badge-warn'">
-            {{ state.shadow.status === 'active' ? t('admin.strategy.workbenchShadowStatusActive') : t('admin.strategy.workbenchShadowStatusStopped') }}
-          </span>
-          <span class="badge mono">{{ state.shadow.candidate_version_id }}</span>
-          <BaseSparkline v-if="shadowEquitySeries.length >= 2" :values="shadowEquitySeries" :width="180" :height="34" />
-        </div>
-        <div class="workshop-shadow-grid mono num">
-          <div><span>{{ t('admin.strategy.workbenchShadowCycles') }}</span><strong>{{ state.shadow.cycles_evaluated }}</strong></div>
-          <div><span>{{ t('admin.strategy.workbenchShadowEquity') }}</span><strong>{{ state.shadow.virtual_equity }} U</strong></div>
-          <div><span>{{ t('admin.strategy.workbenchShadowReturn') }}</span><strong>{{ formatSignedPct(state.shadow.virtual_return_pct) }}</strong></div>
-          <div><span>{{ t('admin.strategy.workbenchBaselineReturn') }}</span><strong>{{ formatSignedPct(state.shadow.live_return_pct) }}</strong></div>
-          <div><span>{{ t('admin.strategy.workbenchReturnSpread') }}</span><strong>{{ formatSignedNumber(state.shadow.alpha_vs_live_pct) }}</strong></div>
-          <div><span>{{ t('admin.strategy.workbenchShadowDrawdown') }}</span><strong>{{ state.shadow.max_drawdown_pct }}%</strong></div>
-          <div><span>{{ t('admin.strategy.workbenchShadowDivergences') }}</span><strong>{{ state.shadow.divergence_count }}</strong></div>
-        </div>
-        <div v-if="(state.shadow.arms || []).length" class="workshop-table">
-          <h3 class="workshop-sub">{{ t('admin.strategy.workbenchShadowArmsTitle') }}</h3>
-          <table class="table" :aria-label="t('admin.strategy.workbenchShadowArmsTitle')">
-            <thead>
-              <tr>
-                <th scope="col">{{ t('admin.strategy.workbenchShadowArmColId') }}</th>
-                <th scope="col">{{ t('admin.strategy.workbenchShadowArmColVer') }}</th>
-                <th scope="col">{{ t('admin.strategy.workbenchShadowArmColStatus') }}</th>
-                <th scope="col">{{ t('admin.strategy.workbenchShadowArmColCycles') }}</th>
-                <th scope="col">{{ t('admin.strategy.workbenchShadowArmColReturn') }}</th>
-                <th scope="col">{{ t('admin.strategy.workbenchShadowArmColAlpha') }}</th>
-                <th scope="col">{{ t('admin.strategy.workbenchShadowArmColDd') }}</th>
-                <th scope="col">{{ t('admin.strategy.workbenchShadowArmColTrades') }}</th>
-                <th v-if="isSuperadmin" scope="col">{{ t('admin.strategy.workbenchShadowArmColAction') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="arm in state.shadow.arms" :key="arm.arm_id">
-                <th scope="row" class="mono">{{ arm.arm_id }}</th>
-                <td class="mono">{{ arm.candidate_version_id }}</td>
-                <td>
-                  <span class="badge mono" :class="shadowArmStatusClass(arm.status)">
-                    {{ arm.status }}
-                  </span>
-                </td>
-                <td class="mono num">{{ arm.cycles_evaluated }}</td>
-                <td class="mono num">{{ formatSignedPct(arm.virtual_return_pct) }}</td>
-                <td class="mono num">{{ formatSignedPct(arm.alpha_vs_live_pct) }}</td>
-                <td class="mono num">{{ arm.max_drawdown_pct }}%</td>
-                <td class="mono num">{{ arm.total_trades ?? 0 }}</td>
-                <td v-if="isSuperadmin">
-                  <button
-                    v-if="arm.status === 'active'"
-                    type="button"
-                    class="btn btn-ghost btn-sm"
-                    :disabled="busy || stoppingArmId === arm.arm_id"
-                    @click="stopShadowArmNow(arm.arm_id)"
-                  >
-                    {{ t('admin.strategy.workbenchShadowArmStop') }}
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div v-if="(state.shadow.recent_divergences || []).length" class="workshop-table">
-          <h3 class="workshop-sub">{{ t('admin.strategy.workbenchShadowLogTitle') }}</h3>
-          <table class="table" :aria-label="t('admin.strategy.workbenchShadowLogTitle')">
-            <thead>
-              <tr>
-                <th scope="col">Cycle</th>
-                <th scope="col">Symbol</th>
-                <th scope="col">Shadow</th>
-                <th scope="col">Live</th>
-                <th scope="col">Virtual Eq</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(d, idx) in (state.shadow.recent_divergences || []).slice(-10).reverse()" :key="idx">
-                <th scope="row" class="mono num">#{{ d.cycle }}</th>
-                <td class="mono">{{ d.instId }}</td>
-                <td class="mono">{{ d.shadow_action }}</td>
-                <td class="mono">{{ d.live_action }}</td>
-                <td class="mono num">{{ formatSignedNumber(d.virtual_equity, 2) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </template>
-      <p v-else class="workshop-muted">{{ t('admin.strategy.workbenchShadowEmpty') }}</p>
-    </section>
 
     <!-- Evidence-based Feature Graduation Advisor -->
     <section v-if="showResearchSections" class="card workshop-panel">

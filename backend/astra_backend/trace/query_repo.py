@@ -231,3 +231,34 @@ def minute_prices(path, venue: str, symbols: set[str], start: int, end: int) -> 
         ):
             prices.setdefault(symbol, {})[ts] = tuple(Decimal(x) for x in ohlc)
     return prices
+
+
+def shadow_receipts(store, account: str, cycle_ids: set[str]) -> dict:
+    """Latest primary entry outcomes for the bounded comparison log, batched per account."""
+    import json
+
+    if not cycle_ids:
+        return {}
+    with store._lock, store._open(readonly=True) as conn:
+        rows = conn.execute(
+            """SELECT i.cycle_id, i.inst_id, i.status, i.reject_code,
+                      CAST(i.planned_entry_px AS TEXT) AS price,
+                      MAX(CASE WHEN o.filled_sz > 0 OR o.state IN ('filled','partially_filled') THEN 4
+                               WHEN o.state IN ('live','submitted','submit_ambiguous','reserving') THEN 3
+                               WHEN o.state = 'canceled' THEN 2
+                               WHEN o.state IN ('failed','rejected') THEN 1 ELSE 0 END) AS result,
+                      MAX(p.close_cause) AS exit_reason
+               FROM decision_cycles c JOIN decision_items i ON i.cycle_id = c.cycle_id
+               LEFT JOIN order_intents o ON o.intent_id = i.intent_id AND o.cycle_id = c.cycle_id
+                   AND o.account_key = c.account_key AND o.intent_kind = 'entry' AND o.inst_id = i.inst_id
+               LEFT JOIN position_lifecycle p ON p.open_intent_id = i.intent_id
+                   AND p.open_cycle_id = c.cycle_id AND p.account_key = c.account_key
+               WHERE c.account_key = ? AND c.cycle_id IN (SELECT value FROM json_each(?))
+                   AND i.item_kind = 'entry'
+               GROUP BY i.intent_id LIMIT 5000""",
+            (account, json.dumps(sorted(cycle_ids)[:500])),
+        ).fetchall()
+    return {(r["cycle_id"], r["inst_id"]): {
+        "primary_state": {4: "filled", 3: "pending", 2: "canceled", 1: "rejected"}.get(r["result"], r["status"]),
+        "primary_price": r["price"], "primary_reject": r["reject_code"], "primary_exit": r["exit_reason"],
+    } for r in rows}

@@ -69,6 +69,9 @@ class _SandboxExecutionMixin:
             if not candle or base not in self._bar_bases:
                 continue
 
+            # A minute straddling expiry cannot prove which side of the deadline traded.
+            if o.get("expires_at_ms") and candle.get("end_ms", 0) > o["expires_at_ms"]:
+                continue
             low = float(candle.get("low") or candle.get("close", 0))
             high = float(candle.get("high") or candle.get("close", 0))
             limit_px = float(o["price"])
@@ -77,10 +80,11 @@ class _SandboxExecutionMixin:
             otype = str(o.get("order_type") or "limit").strip().lower()
             fill = False
             fill_px = limit_px
-            if side == "buy" and low <= limit_px:
+            strict = o.get("strict_limit_fill")
+            if side == "buy" and (low < limit_px if strict else low <= limit_px):
                 fill = True
                 fill_px = limit_px if otype == "post_only" else min(limit_px, float(candle.get("open", limit_px)))
-            elif side == "sell" and high >= limit_px:
+            elif side == "sell" and (high > limit_px if strict else high >= limit_px):
                 fill = True
                 fill_px = limit_px if otype == "post_only" else max(limit_px, float(candle.get("open", limit_px)))
 
@@ -197,6 +201,7 @@ class _SandboxExecutionMixin:
 
         self._trades.append({
             "order_id": order["order_id"],
+            "decision_id": order.get("decision_id"),
             "base": base,
             "side": side,
             "pos_side": pos_side,

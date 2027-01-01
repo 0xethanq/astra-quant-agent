@@ -571,7 +571,7 @@ class StrategyHubCoreTest(unittest.TestCase):
         def browser_number(raw):
             return int(raw[:-2]) if raw.endswith(".0") else float(raw)
 
-        starter, = client_capabilities_payload()["starter_packages"]
+        starter = client_capabilities_payload()["starter_packages"][0]
         received = json.loads(json.dumps(starter), parse_float=browser_number)
         report = inspect_package(received)
         self.assertTrue(report["ok"], report["errors"])
@@ -587,7 +587,7 @@ class StrategyHubCoreTest(unittest.TestCase):
         for feat in ("adx_4h", "bb_width_4h_pct", "vol_ratio_4h", "ema_spread_4h_pct"):
             self.assertIn(feat, caps["supported_features"])
         starters = caps.get("starter_packages") or []
-        self.assertEqual(len(starters), 1)
+        self.assertEqual(len(starters), 3)
         pkg = starters[0]
         self.assertEqual(pkg["package_id"], "astra-official/ai-volatility-squeeze")
         self.assertEqual(pkg["kind"], "strategy")
@@ -666,7 +666,7 @@ def test_suite_evidence_matches_selected_version_and_prompt_opt_out(monkeypatch,
     from astra_backend.strategy_hub import client_capabilities_payload
 
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
-    starter, = client_capabilities_payload()["starter_packages"]
+    starter = client_capabilities_payload()["starter_packages"][0]
     version = import_package(starter)["imported_id"]
     arm = {"version_id": version, "metrics": {"total_trades": 45, "win_rate_pct": 40}}
     other = {"version_id": "other", "metrics": {"total_trades": 100}}

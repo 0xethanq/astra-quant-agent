@@ -66,7 +66,7 @@ def test_task01_replay_pins_account_suite_risk_across_account_switch(tmp_path, m
     set_account_risk_overrides(acct_a, {"ASTRA_MAX_LEVERAGE": 2})
     set_account_risk_overrides(acct_b, {"ASTRA_MAX_LEVERAGE": 5})
 
-    pkg, = _starter_packages()
+    pkg = _starter_packages()[0]
     imported = import_package(pkg)
     ver_id = imported["imported_id"]
 

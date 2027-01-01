@@ -713,3 +713,90 @@ def test_p_verifies_effective_text_and_preserves_explicit_binding(tmp_path, monk
     with pytest.raises(ValueError):
         wb._verify_publish_prompt(version)
     wb._verify_publish_prompt(dict(version, prompt_mode="pinned", prompt_snapshot=profile))
+
+
+def test_passive_replay_keeps_plan_fixed_and_requires_strict_crossing(tmp_path):
+    from astra_backend.direction_review.simulator import run_passive_comparison
+    from astra_backend.trace.query_repo import shadow_receipts
+
+    store = TraceStore(tmp_path / "astra_trace.db")
+    pool = _pool(n_opposed=0, swing="CHOP")
+    pool["SOL"].update(bidPx="99.99", askPx="100.01")
+    iid = "SOL-USDT-SWAP"
+    decision = {"action": "BUY_LONG", "execution_style": "pullback_limit", "playbook": "trend_continuation",
+                "entry_price": "99.6", "stop_loss_price": "98", "take_profit_price": "104", "leverage": 3}
+    _record_cycle(store, "quote", stamp=T, created_ms=T + 10_000, pool_data=pool, decisions={iid: decision})
+    store.upsert_decision_items("quote", [{"inst_id": iid, "action": "BUY_LONG", "planned_entry_px": "99.6",
+                                           "status": "blocked", "reject_code": "risk_cap"}])
+    assert shadow_receipts(store, "other", {"quote"}) == {}
+    receipt = shadow_receipts(store, SCOPE["account_key"], {"quote"})[("quote", iid)]
+    assert receipt["primary_state"] == "blocked" and receipt["primary_reject"] == "risk_cap"
+    _seed_candles(tmp_path / "candle_warehouse.db", [
+        ("okx", iid, "1m", T + MINUTE_MS, 100, 100.1, 99.6, 100),
+        ("okx", iid, "1m", T + 2 * MINUTE_MS, 100, 100.1, 99.9, 100),
+    ])
+    result = run_passive_comparison(tmp_path, "okx", T, T + 3 * MINUTE_MS,
+                                    tick_sizes={"SOL": Decimal("0.01")}, limit_ttl_ms=15 * MINUTE_MS)
+    original, half = result["arms"]["original"], result["arms"]["half"]
+    assert original["counts"]["route_passive"] == half["counts"]["route_passive"] == 1
+    assert original["open_positions_at_end"] == 0
+    assert half["open_positions_at_end"] == 1
+
+
+def test_shadow_g2_uses_own_pause_state_and_two_distinct_closes():
+    from astra_backend.shadow_experiments import guard_simulated_entries
+    from astra_backend.sandbox.adapter import SandboxExchangeAdapter
+
+    adapter = SandboxExchangeAdapter(initial_balance=10_000)
+    iid = "SOL-USDT-SWAP"
+    plan = {"decisions": {iid: {"action": "BUY_LONG"}}}
+    state = {}
+
+    def proposed(at, conflict=False):
+        pool = _pool(n_opposed=3 if conflict else 0, swing="BEAR" if conflict else "BULL", stamp=at // BAR_MS * BAR_MS)
+        _, blocks = guard_simulated_entries(plan, list(pool.values()), state, adapter,
+                                             as_of_ms=at, now_ms=at, release_bars=2)
+        return blocks.get(iid)
+
+    adapter.step({iid: {"ts_ms": T, "open": 100, "high": 101, "low": 99, "close": 100}})
+    adapter.place_order(symbol=iid, side="buy", contracts=1, price=98, order_type="limit", pos_side="long")
+    assert len(adapter.open_orders()) == 1
+    assert proposed(T, True) == "wait_conflict"
+    assert not adapter.open_orders()
+    with pytest.raises(TypeError, match="sandbox"):
+        guard_simulated_entries(plan, [], {}, object(), as_of_ms=T, now_ms=T, release_bars=2)
+    assert proposed(T + BAR_MS) == "wait_second_close"
+    assert proposed(T + BAR_MS + 1) == "wait_second_close"
+    assert proposed(T + 2 * BAR_MS) == "released_next_decision"
+    assert proposed(T + 3 * BAR_MS) is None
+    assert plan["decisions"][iid]["action"] == "BUY_LONG"
+
+
+@pytest.mark.parametrize("venue", ["okx", "gate", "binance"])
+def test_shadow_reuses_only_verified_primary_market(tmp_path, monkeypatch, venue):
+    from astra_backend import trace_store
+    from astra_backend.shadow_worker import _attach_market
+    from scripts.brain.snapshot_builder import build_canonical_market_snapshot
+
+    store = TraceStore(tmp_path / "astra_trace.db")
+    monkeypatch.setattr(trace_store, "get_trace_store", lambda: store)
+    iid = "SOL-USDT-SWAP"
+    data = dict(account_key="one", venue=venue, environment="demo", as_of_ms=T)
+    primary = build_canonical_market_snapshot(**data, packages=[_pool()["SOL"]], active_positions=[],
+                                              pending_orders=[], usdt_available=500)
+    store.record_cycle(**data, cycle_id="one", strategy_version_id="main", trigger_type="scheduled",
+                       snapshot=primary, plan={"decisions": {}})
+    payload = {"live_brain_cache": {iid: {"cycle_id": "one"}}, "account": "one",
+               "as_of_ms": T + 1000, "all_factors": [{"instId": iid, "price": 999}]}
+    _attach_market(payload, "main")
+    shadow = build_canonical_market_snapshot(account_key="one", venue=venue, environment="shadow",
+                                             as_of_ms=T + 1000, packages=payload["all_factors"], active_positions=[],
+                                             pending_orders=[], usdt_available=800)
+    assert json.loads(json.dumps(primary["instruments"])) == shadow["instruments"]
+    assert primary["market_fingerprint"] == shadow["market_fingerprint"]
+    assert primary["account"] != shadow["account"]
+    assert payload["live_brain_cache"][iid]["trigger"] == "scheduled"
+    payload.update(account="two", all_factors=[{"instId": iid}])
+    _attach_market(payload, "main")
+    assert payload["live_brain_cache"] == {}
+    assert "_primary_market" not in payload["all_factors"][0]

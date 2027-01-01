@@ -622,6 +622,153 @@ export function playbookStateBadgeClass(state: string): string {
   return 'badge-warn';
 }
 
+export interface ShadowPortfolioConfig {
+  revision?: number;
+  schema_version: number;
+  account_key: string;
+  enabled: boolean;
+  selected_version_ids: string[];
+  max_concurrent_arms: number;
+  initial_equity: number;
+  risk_ratio: number;
+  max_total_tokens_per_arm: number;
+  max_cost_usd_per_arm: number;
+  max_daily_cost_usd: number;
+  daily_cost_date: string;
+  daily_cost_spent_usd: number;
+  daily_budget_halted: boolean;
+  updated_at_ms?: number;
+  updated_by?: string;
+}
+
+export interface PrimaryBaselineSummary {
+  version_id: string | null;
+  name?: string | null;
+  cadence_minutes?: number | null;
+  effective_model?: string | null;
+  account_mode?: string;
+  live_equity_usdt?: number | null;
+  live_return_pct?: number | null;
+  open_positions_count?: number | null;
+}
+
+export interface ShadowFill {
+  ts_ms: number;
+  base: string;
+  pos_side: string;
+  contracts: number;
+  price?: number;
+  entry_price?: number;
+  exit_price?: number;
+  net_pnl?: number;
+  fee?: number;
+  exit_reason?: string;
+  decision_reason?: string;
+}
+
+export interface ShadowPortfolioArm extends ShadowArmSummary {
+  compared_actions?: number;
+  unmatched?: number;
+  due?: number;
+  successful?: number;
+  price_only?: number;
+  minute_bars_replayed?: number;
+  minute_gaps?: number;
+  comparisons?: {
+    ts_ms: number;
+    trigger?: string;
+    as_of_ms?: number;
+    instId: string;
+    difference?: string;
+    primary_action: string;
+    shadow_action: string;
+    primary_state?: string;
+    shadow_state: string;
+    primary_price?: string;
+    shadow_price?: string;
+    primary_exit?: string;
+    shadow_exit?: string;
+    primary_reject?: string;
+    source?: string;
+    reason?: string;
+    live_reason?: string;
+    quote?: { original?: string; adjusted?: string };
+  }[];
+  last_error?: string | null;
+  next_eval_at_ms?: number | null;
+  recent_trades: ShadowFill[];
+  candidate_name?: string | null;
+  cadence_minutes?: number | null;
+  last_llm_eval_at_ms?: number | null;
+  cadence_skipped_ticks?: number;
+  open_positions_count?: number;
+  fees_usdt?: number;
+  initial_equity?: number;
+  live_return_pct?: number | null;
+  divergence_count?: number;
+  recent_divergences?: {
+    cycle: number;
+    ts_ms: number;
+    instId: string;
+    shadow_action: string;
+    live_action: string;
+    virtual_equity: number;
+    reason?: string;
+    live_reason?: string;
+  }[];
+  equity_curve?: { ts_ms: number; equity: number }[];
+  token_usage?: Record<string, any>;
+  is_selected: boolean;
+  effective_status: string;
+}
+
+export type ComparisonWindow = 'common' | '24h' | '7d' | '30d';
+
+export interface ComparisonRow {
+  samples?: number;
+  due?: number;
+  successful?: number;
+  events?: number;
+  gaps?: number;
+  compared?: number;
+  observation_only?: boolean;
+  rank?: number;
+  return_pct: number;
+  drawdown_pct: number;
+  curve: [number, number][];
+  alpha_pct?: number;
+  calls?: number;
+  trades?: number;
+  win_rate?: number | null;
+  profit_factor?: number | null;
+  cost_usd?: string;
+  divergences?: number;
+}
+
+export interface ShadowComparison {
+  simulated_id?: string | null;
+  primary_id?: string | null;
+  day?: string;
+  window: ComparisonWindow;
+  start_ms: number | null;
+  end_ms: number | null;
+  rows: Record<string, ComparisonRow>;
+  ranking: string[];
+}
+
+export interface ShadowPortfolioView {
+  experiments?: { mirror?: string; half?: string };
+  delivery?: { delayed?: number; replaced?: number; discarded?: number };
+  as_of_ms?: number;
+  default_model_ready?: boolean;
+  comparison: ShadowComparison;
+  daily_report: ShadowComparison;
+  account_scope: string;
+  portfolio: ShadowPortfolioConfig;
+  primary: PrimaryBaselineSummary;
+  arms: ShadowPortfolioArm[];
+}
+
 export interface WorkbenchPayload {
   versions: StrategyVersion[];
   active_version: string | null;
@@ -635,6 +782,7 @@ export interface WorkbenchPayload {
   account_mode: string;
   replays: ReplayJob[];
   shadow?: ShadowReport | null;
+  shadow_portfolio?: ShadowPortfolioView | null;
   golden_scenarios?: GoldenScenarioMeta[];
 }
 
@@ -714,7 +862,11 @@ export function shadowEvidence(shadow: ShadowReport | null | undefined, candidat
 }
 
 export function shadowArmStatusClass(status: string): string {
-  return String(status || '').toLowerCase() === 'active' ? 'badge-up' : 'badge-warn';
+  const s = String(status || '').toLowerCase();
+  if (s === 'active') return 'badge-up';
+  if (s === 'budget_halted' || s === 'error' || s === 'market_stale') return 'badge-down';
+  if (s === 'promoted') return 'badge-accent';
+  return 'badge-warn';
 }
 
 // Events are in timeline order. Keep their original numbers even outside the chart.

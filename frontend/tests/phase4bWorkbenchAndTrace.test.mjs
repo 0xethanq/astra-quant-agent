@@ -88,12 +88,17 @@ test('workbenchLogic extracts equity series, parses risk overrides, and formats 
 test('Phase 4B frontend views wire all Workbench, Trace, Attribution, and Deep-Link contracts', () => {
   const center = readFileSync(path.join(SRC, 'views/admin/StrategyCenterPage.vue'), 'utf8');
   assert.match(center, /ref<PrimaryView>\('overview'\)/);
-  assert.match(center, /st-active-banner/);
-  assert.match(center, /strategy_workbench/);
+  assert.doesNotMatch(center, /st-kpi-strip/);
+  assert.match(center, /@click="refreshPage"/);
+  assert.match(center, /runPanel\.value\?\.reload\(\)/);
+  assert.match(center, /plazaPanel\.value\?\.loadInventory\(\)/);
 
   const wbTab = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyWorkbenchTab.vue'), 'utf8');
   assert.doesNotMatch(wbTab, /v-model="counter4hPolicy"/);
-  assert.match(wbTab, /mode: 'llm_portfolio_v2',\s*schema_version: 'llm_portfolio_v2'/);
+  const draft = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyDraftForm.vue'), 'utf8');
+  assert.match(wbTab, /<StrategyDraftForm/);
+  assert.doesNotMatch(draft, /v-model="counter4hPolicy"/);
+  assert.match(draft, /mode: 'llm_portfolio_v2',\s*schema_version: 'llm_portfolio_v2'/);
   assert.doesNotMatch(wbTab, /\/playbooks/);
   assert.doesNotMatch(wbTab, /\/opportunity-funnel/);
   assert.doesNotMatch(wbTab, /\/golden-scenarios\//);
@@ -101,8 +106,14 @@ test('Phase 4B frontend views wire all Workbench, Trace, Attribution, and Deep-L
   assert.match(wbTab, /\/rollback/);
   assert.match(wbTab, /\/risk-overrides/);
   assert.match(wbTab, /\/attribution/);
-  assert.match(wbTab, /\/shadow\/start/);
-  assert.match(wbTab, /\/shadow\/arms/);
+  assert.doesNotMatch(wbTab, /\/shadow\/(start|arms)/);
+  const run = readFileSync(path.join(SRC, 'views/admin/strategy/StrategyRunTab.vue'), 'utf8');
+  assert.match(run, /<StrategyDraftForm/);
+  assert.match(run, /:open="createOpen"/);
+  assert.match(run, /<details class="sr-runtime">/);
+  assert.match(run, /\/shadow\/portfolio/);
+  assert.match(run, /\/shadow\/arms/);
+  assert.match(run, /account_scope=\$\{encodeURIComponent/);
   assert.match(wbTab, /\/what-if-exits/);
   assert.match(wbTab, /WorkbenchDiffDrawer/);
   assert.match(wbTab, /WorkbenchReplayDrawer/);

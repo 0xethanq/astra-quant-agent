@@ -314,6 +314,7 @@ def resolve_version_risk_dict(
     version: Mapping[str, Any] | None,
     *,
     universe_size: int = 1,
+    apply_replay_limits: bool = True,
 ) -> tuple[dict[str, Any], float | None]:
     """Return a version-scoped copy of ``base_risk`` and optional ``risk_ratio`` override without mutating env."""
     from scripts.risk_constants import effective_max_positions
@@ -360,7 +361,7 @@ def resolve_version_risk_dict(
             ratio_override = float(raw_ratio)
         except (TypeError, ValueError):
             ratio_override = None
-    if version and version.get("suite"):
+    if apply_replay_limits and version and version.get("suite"):
         # Explicit replay/cycle ceilings may tighten a frozen version, never loosen them.
         for key, short, _ in _VERSION_RISK_FIELD_MAP:
             if short in base_risk and base_risk[short] is not None:

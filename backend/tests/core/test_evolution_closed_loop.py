@@ -24,7 +24,7 @@ from scripts import okx_runtime
 
 def _create_pure_ai_version(name: str, parent_id: str | None = None) -> dict:
     if parent_id is None:
-        pkg, = _starter_packages()
+        pkg = _starter_packages()[0]
         imp = import_package(pkg)
         parent_id = imp["imported_id"]
     return clone_strategy_version(

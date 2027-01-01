@@ -292,7 +292,7 @@ def test_ai_only_starter_suites_are_publishable_and_shadow_llm_uses_geometry_onl
     monkeypatch.setenv("ASTRA_DATA_DIR", str(tmp_path))
     starters = client_capabilities_payload()["starter_packages"]
     ai_starters = [p for p in starters if p["payload"]["mode"] == "llm_portfolio_v2"]
-    assert len(ai_starters) == len(starters) == 1
+    assert len(ai_starters) == len(starters) == 3
     for pkg in ai_starters:
         report = inspect_package(pkg)
         assert report["ok"], report["errors"]

@@ -21,13 +21,8 @@ from astra_backend.attribution import (
 from astra_backend.attribution.jobs import confirm_ai_lab, preflight_ai_lab
 from astra_backend.audit import record as audit_record
 from astra_backend.dependencies import require_admin_header, require_superadmin
-from astra_backend.shadow_runner import (
-    get_shadow_report,
-    start_shadow_arm,
-    start_shadow_session,
-    stop_shadow_arm,
-    stop_shadow_session,
-)
+from astra_backend.shadow_portfolio import get_shadow_portfolio_view, start_selected_arm, stop_selected_arm
+from astra_backend.shadow_runner import get_shadow_report
 from astra_backend.strategy_clone import CloneCandidateRequest, build_effective_settings_view, clone_strategy_version
 from astra_backend.strategy_replay import ReplayRequest
 from astra_backend.strategy_replay_jobs import (
@@ -73,7 +68,7 @@ class RiskOverridesPayload(BaseModel):
 class ShadowStartPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    account_scope: str | None = None
+    account_scope: str
     candidate_version_id: str
     initial_equity: float = Field(default=10_000.0, gt=0)
     risk_ratio: float = Field(default=0.015, gt=0, le=0.2)
@@ -90,6 +85,7 @@ def workbench(x_astra_session: str | None = Header(default=None, alias="X-Astra-
         "account_mode": account.split(":", 2)[1],
         "replays": list_replay_jobs(),
         "shadow": get_shadow_report(account),
+        "shadow_portfolio": get_shadow_portfolio_view(account),
     }
 
 
@@ -180,19 +176,21 @@ def activate_version(payload: Activation,
     if account != payload.account_scope:
         raise HTTPException(status_code=409, detail="The active account changed. Refresh before publishing.")
     try:
-        activate_reviewed(
+        result = activate_reviewed(
             account, payload.version_id, expected=payload.expected_version,
             actor=actor["username"], reason=payload.reason, job_id=payload.job_id,
             review_id=payload.review_id, idempotency_key=payload.idempotency_key,
-            lab_job_id=payload.lab_job_id,
+            lab_job_id=payload.lab_job_id, move_previous_to_shadow=payload.move_previous_to_shadow,
         )
     except StrategyChanged as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    shadow_portfolio = get_shadow_portfolio_view(account)
     audit_record("strategy.version.activate", "success", {"actor": actor["username"],
-                 "before": payload.expected_version, "after": payload.version_id, "review_id": payload.review_id})
-    return list_versions(account)
+                 "before": result.get("from_version"), "after": payload.version_id,
+                 "review_id": payload.review_id, "move_previous_to_shadow": bool(payload.move_previous_to_shadow)})
+    return {**list_versions(account), "account_scope": account, "shadow_portfolio": shadow_portfolio}
 
 
 @router.post("/rollback")
@@ -216,6 +214,7 @@ def rollback_version(payload: RollbackPayload,
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    shadow_portfolio = get_shadow_portfolio_view(account)
     audit_record("strategy.version.rollback", "success", {
         "actor": actor["username"],
         "before": result.get("from_version"),
@@ -223,7 +222,7 @@ def rollback_version(payload: RollbackPayload,
         "steps": payload.steps,
         "to_default": payload.to_default,
     })
-    return {**list_versions(account), "account_scope": account, "rollback": result}
+    return {**list_versions(account), "account_scope": account, "rollback": result, "shadow_portfolio": shadow_portfolio}
 
 
 @router.get("/risk-overrides")
@@ -444,12 +443,13 @@ def shadow_start(payload: ShadowStartPayload,
     if payload.account_scope is not None and payload.account_scope != account:
         raise HTTPException(status_code=409, detail="The active account changed. Refresh before starting shadow run.")
     try:
-        report = start_shadow_session(
+        report = start_selected_arm(
             account,
             payload.candidate_version_id,
+            actor=actor["username"],
             initial_equity=payload.initial_equity,
             risk_ratio=payload.risk_ratio,
-            replace=payload.replace,
+            replace=payload.replace, legacy_single=True,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -463,10 +463,12 @@ def shadow_start(payload: ShadowStartPayload,
 
 
 @router.post("/shadow/stop")
-def shadow_stop(x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict:
+def shadow_stop(account_scope: str, x_astra_session: str | None = Header(default=None, alias="X-Astra-Session")) -> dict:
     actor = require_superadmin(x_astra_session)
     account = account_key()
-    report = stop_shadow_session(account)
+    if account_scope != account:
+        raise HTTPException(status_code=409, detail="The active account changed. Refresh before stopping shadow.")
+    report = stop_selected_arm(account, actor=actor["username"])
     audit_record("strategy.shadow.stop", "success", {
         "actor": actor["username"],
         "account_scope": account,
@@ -587,7 +589,7 @@ def feature_graduation_report(
 class ShadowArmStartPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    account_scope: str | None = None
+    account_scope: str
     candidate_version_id: str = Field(min_length=1)
     arm_id: str | None = Field(default=None, max_length=64)
     initial_equity: float = Field(default=10_000.0, gt=0)
@@ -601,13 +603,14 @@ def shadow_arm_start(
 ) -> dict:
     actor = require_superadmin(x_astra_session)
     account = account_key()
-    if payload.account_scope is not None and payload.account_scope != account:
+    if payload.account_scope != account:
         raise HTTPException(status_code=409, detail="The active account changed. Refresh before starting shadow arm.")
     try:
-        arm_report = start_shadow_arm(
+        arm_report = start_selected_arm(
             account,
             payload.candidate_version_id,
             arm_id=payload.arm_id,
+            actor=actor["username"],
             initial_equity=payload.initial_equity,
             risk_ratio=payload.risk_ratio,
         )
@@ -625,11 +628,14 @@ def shadow_arm_start(
 @router.post("/shadow/arms/{arm_id}/stop")
 def shadow_arm_stop(
     arm_id: str,
+    account_scope: str,
     x_astra_session: str | None = Header(default=None, alias="X-Astra-Session"),
 ) -> dict:
     actor = require_superadmin(x_astra_session)
     account = account_key()
-    arm_report = stop_shadow_arm(account, arm_id)
+    if account_scope != account:
+        raise HTTPException(status_code=409, detail="The active account changed. Refresh before stopping shadow.")
+    arm_report = stop_selected_arm(account, arm_id, actor=actor["username"])
     if arm_report is None:
         raise HTTPException(status_code=404, detail=f"Shadow arm not found: {arm_id}")
     audit_record("strategy.shadow_arm.stop", "success", {

@@ -85,6 +85,7 @@ def _active_suite_id(values: dict[str, Any]) -> str:
 
 def _control_plane_workbench_summary() -> dict[str, Any]:
     try:
+        from astra_backend.shadow_portfolio import get_shadow_portfolio_config
         from astra_backend.shadow_runner import get_shadow_report
         from astra_backend.strategy_workbench import account_key, list_versions
 
@@ -93,6 +94,8 @@ def _control_plane_workbench_summary() -> dict[str, Any]:
         active_id = listing.get("active_version")
         active_meta = next((v for v in listing.get("versions") or [] if v.get("id") == active_id), None)
         shadow = get_shadow_report(account)
+        portfolio = get_shadow_portfolio_config(account)
+        selected_ids = list(portfolio.get("selected_version_ids") or [])
         return {
             "account_scope": account,
             "active_version": active_id,
@@ -102,6 +105,11 @@ def _control_plane_workbench_summary() -> dict[str, Any]:
             "account_risk_overrides": listing.get("account_risk_overrides") or {},
             "shadow_status": (shadow or {}).get("status") if isinstance(shadow, dict) else None,
             "shadow_candidate_version_id": (shadow or {}).get("candidate_version_id") if isinstance(shadow, dict) else None,
+            "parallel_shadow_enabled": bool(portfolio.get("enabled")),
+            "shadow_selected_ids": selected_ids,
+            "active_shadow_count": len(selected_ids) if portfolio.get("enabled") else 0,
+            "shadow_daily_cost_usd": float(portfolio.get("daily_cost_spent_usd") or 0.0),
+            "shadow_daily_budget_usd": float(portfolio.get("max_daily_cost_usd") or 5.0),
         }
     except Exception:
         return {}

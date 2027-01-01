@@ -159,10 +159,14 @@ async def lifespan(_: FastAPI):
     except Exception:
         logger.exception("Failed to start dashboard background worker")
     from astra_backend.insights.monitoring import start_worker
+    from astra_backend.shadow_worker import start_shadow_worker
+    shadows = None if is_testing_env() else start_shadow_worker()
     monitor = None if is_testing_env() else start_worker(ROOT)
     try:
         yield
     finally:
+        if shadows:
+            shadows.set()
         if monitor:
             monitor.set()
     try:

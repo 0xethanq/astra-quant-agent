@@ -411,29 +411,29 @@ def test_workbench_m5_api_routes_shadow_arms_what_if_and_causal_lessons(monkeypa
     # Extra unknown field rejected (ConfigDict(extra="forbid"))
     r_extra = client.post(
         "/api/v1/admin/strategy-workbench/shadow/arms",
-        json={"candidate_version_id": "v1", "unexpected": True},
+        json={"account_scope": "okx:demo:acct_api", "candidate_version_id": "v1", "unexpected": True},
     )
     assert r_extra.status_code == 422
 
     # Start & stop parallel shadow arm
     monkeypatch.setattr(
         wb_api,
-        "start_shadow_arm",
+        "start_selected_arm",
         lambda acct, vid, **kw: {"arm_id": kw.get("arm_id") or "arm_1", "status": "active", "candidate_version_id": vid},
     )
     monkeypatch.setattr(
         wb_api,
-        "stop_shadow_arm",
-        lambda acct, arm_id: {"arm_id": arm_id, "status": "stopped"},
+        "stop_selected_arm",
+        lambda acct, arm_id, **kw: {"arm_id": arm_id, "status": "stopped"},
     )
     r_start = client.post(
         "/api/v1/admin/strategy-workbench/shadow/arms",
-        json={"candidate_version_id": "ver_x", "arm_id": "arm_x"},
+        json={"account_scope": "okx:demo:acct_api", "candidate_version_id": "ver_x", "arm_id": "arm_x"},
     )
     assert r_start.status_code == 200
     assert r_start.json()["arm"]["arm_id"] == "arm_x"
 
-    r_stop = client.post("/api/v1/admin/strategy-workbench/shadow/arms/arm_x/stop")
+    r_stop = client.post("/api/v1/admin/strategy-workbench/shadow/arms/arm_x/stop", params={"account_scope": "okx:demo:acct_api"})
     assert r_stop.status_code == 200
     assert r_stop.json()["arm"]["status"] == "stopped"
 

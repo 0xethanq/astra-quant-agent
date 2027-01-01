@@ -404,6 +404,7 @@ def run_protection_watchdog(
     tracker_path: Optional[str | Path] = None,
 ) -> Dict[str, Any]:
     """Check open SWAP positions for coverage gaps and expiring protection legs."""
+    expiry_deadline = time.monotonic() + 15
     now_ts = float(now_s if now_s is not None else time.time())
     st_path = Path(state_path) if state_path else WATCHDOG_STATE_FILE
     tr_path = Path(tracker_path) if tracker_path else POSITION_TRACKER_FILE
@@ -662,7 +663,19 @@ def run_protection_watchdog(
     except Exception as ws_exc:
         _logger.debug("Watchdog WS proximity check skipped: %s", ws_exc)
 
+    expiry = []
+    if account:
+        try:
+            from astra_backend.execution.limit_expiry import check_limit_expiry
+            expiry = check_limit_expiry(
+                intents=intents, environment=environment, rest=okx_rest_mod,
+                now_ms=int(now_ts * 1000), deadline=expiry_deadline,
+            )
+        except Exception as exc:
+            warnings.append(f"limit_expiry_failed:{type(exc).__name__}")
+
     report = {
+        "limit_expiry": expiry,
         "ts": int(now_ts),
         "checked_positions": checked,
         "repaired": repaired,
@@ -755,15 +768,17 @@ def main() -> int:
         return 0
     try:
         report = run_protection_watchdog()
-        if report["repaired"] or report["renewed"] or report["errors"]:
+        expiry = report.get("limit_expiry") or []
+        if report["repaired"] or report["renewed"] or report["errors"] or expiry:
             from astra_backend.logging_setup import get_stdout_logger
 
             get_stdout_logger(__name__).info(
-                "[ProtectionWatchdog] checked=%s repaired=%s renewed=%s errors=%s",
+                "[ProtectionWatchdog] checked=%s repaired=%s renewed=%s errors=%s limit_expiry=%s",
                 report["checked_positions"],
                 len(report["repaired"]),
                 len(report["renewed"]),
                 len(report["errors"]),
+                [(r["state"], r.get("overdue_ms"), r.get("error")) for r in expiry],
             )
         return 0
     finally:

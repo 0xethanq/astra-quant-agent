@@ -93,7 +93,7 @@ watch(
 );
 
 const canImport = computed(
-  () => Boolean(props.isSuperadmin && report.value?.ok && !inspecting.value && !importing.value),
+  () => Boolean(props.isSuperadmin && report.value?.ok && !parseError.value && !inspecting.value && !importing.value),
 );
 
 watch(() => report.value?.canonical_sha256, () => {
@@ -203,7 +203,7 @@ async function inspectFromUrl() {
 async function inspect() {
   const id = ++inspectionId;
   parseError.value = '';
-  report.value = null;
+  // Keep the current form mounted while rechecking options. A failed check disables import.
   const parsed = parsePackageJsonText(rawText.value);
   if (!parsed.ok) {
     parseError.value = t('admin.strategy.hubImportInvalidJson', undefined, { msg: parsed.error });
@@ -225,6 +225,19 @@ async function inspect() {
   } finally {
     if (id === inspectionId) inspecting.value = false;
   }
+}
+
+function warningText(message: string) {
+  if (message.startsWith('No active LLM trading model')) return t('admin.strategy.hubModelMissing');
+  if (message.startsWith('An identical strategy configuration')) return t('admin.strategy.hubDuplicateDetectedTitle');
+  if (message.startsWith('Some suggested values exceed')) return t('admin.strategy.riskAboveLocal');
+  if (message.startsWith('Council seat model bindings')) return t('admin.strategy.councilFollow');
+  if (message.startsWith('Package lists venues')) return t('admin.strategy.hubVenueReview');
+  if (message.startsWith('Package targets AstraQuant')) return t('admin.strategy.packageVersion', undefined, {
+    required: report.value?.compatibility.min_client_version ?? '—',
+    current: report.value?.compatibility.client_version ?? '—',
+  });
+  return message;
 }
 
 async function confirmImport() {
@@ -268,93 +281,61 @@ async function confirmImport() {
         {{ t('admin.strategy.hubImportReadonly') }}
       </p>
 
-      <div v-if="!rawText && !remoteUrl" class="hub-upload-row">
-        <span>{{ t('admin.strategy.hubExamples') }}</span>
-        <button v-for="slug in ['ema', 'rsi']" :key="slug" type="button" class="btn btn-ghost btn-sm"
-          :disabled="inspecting || importing" @click="inspectExample('astra-examples/' + slug + '-4h')">
-          {{ slug.toUpperCase() }} 4H
-        </button>
-      </div>
-      <div class="hub-upload-row">
-        <label class="btn btn-ghost btn-sm hub-file-btn">
-          <Upload :size="14" />
-          <span>{{ t('admin.strategy.hubImportFileLabel') }}</span>
-          <input type="file" :disabled="inspecting || importing" accept=".astra,.json,application/json" class="sr-only" @change="onFileSelected" />
-        </label>
-        <button type="button" class="btn btn-primary btn-sm" :disabled="inspecting || !rawText.trim()" @click="inspect">
-          <ShieldCheck :size="14" />
-          <span>{{ t('admin.strategy.hubImportInspectBtn') }}</span>
-        </button>
-      </div>
+      <details :open="!report" class="hub-source">
+        <summary>{{ t('admin.strategy.packageSource') }}</summary>
+        <div class="hub-modal-body">
+          <div v-if="!rawText && !remoteUrl" class="hub-upload-row">
+            <span>{{ t('admin.strategy.hubExamples') }}</span>
+            <button v-for="slug in ['ema', 'rsi']" :key="slug" type="button" class="btn btn-ghost btn-sm"
+              :disabled="inspecting || importing" @click="inspectExample('astra-examples/' + slug + '-4h')">
+              {{ slug.toUpperCase() }} 4H
+            </button>
+          </div>
+          <div class="hub-upload-row">
+            <label class="btn btn-ghost btn-sm hub-file-btn">
+              <Upload :size="14" />
+              <span>{{ t('admin.strategy.hubImportFileLabel') }}</span>
+              <input type="file" :disabled="inspecting || importing" accept=".astra,.json,application/json" class="sr-only" @change="onFileSelected" />
+            </label>
+            <button type="button" class="btn btn-primary btn-sm" :disabled="inspecting || !rawText.trim()" @click="inspect">
+              <ShieldCheck :size="14" />
+              <span>{{ t('admin.strategy.hubImportInspectBtn') }}</span>
+            </button>
+          </div>
 
-      <div class="hub-url-row">
-        <input
-          v-model="remoteUrl"
-          :disabled="inspecting || importing"
-          @input="report = null"
-          type="url"
-          class="field mono"
-          :aria-label="t('admin.strategy.hubImportUrlLabel')"
-          :placeholder="t('admin.strategy.hubImportUrlPlaceholder')"
-        />
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="inspecting || !remoteUrl.trim()" @click="inspectFromUrl">
-          <span>{{ t('admin.strategy.hubImportUrlFetchBtn') }}</span>
-        </button>
-      </div>
+          <div class="hub-url-row">
+            <input
+              v-model="remoteUrl"
+              :disabled="inspecting || importing"
+              @input="report = null"
+              type="url"
+              class="field mono"
+              :aria-label="t('admin.strategy.hubImportUrlLabel')"
+              :placeholder="t('admin.strategy.hubImportUrlPlaceholder')"
+            />
+            <button type="button" class="btn btn-ghost btn-sm" :disabled="inspecting || !remoteUrl.trim()" @click="inspectFromUrl">
+              <span>{{ t('admin.strategy.hubImportUrlFetchBtn') }}</span>
+            </button>
+          </div>
 
-      <label class="hub-field">
-        <span class="hub-label">{{ t('admin.strategy.hubImportPasteLabel') }}</span>
-        <textarea
-          v-model="rawText"
-          :disabled="inspecting || importing"
-          class="field mono"
-          rows="6"
-          spellcheck="false"
-          autocomplete="off"
-          placeholder='{"format":"astra-package","spec_version":"1.0","kind":"strategy",...}'
-          @input="origin = 'paste'; report = null"
-        />
-      </label>
-
+          <label class="hub-field">
+            <span class="hub-label">{{ t('admin.strategy.hubImportPasteLabel') }}</span>
+            <textarea
+              v-model="rawText"
+              :disabled="inspecting || importing"
+              class="field mono"
+              rows="6"
+              spellcheck="false"
+              autocomplete="off"
+              placeholder='{"format":"astra-package","spec_version":"1.0","kind":"strategy",...}'
+              @input="origin = 'paste'; report = null"
+            />
+          </label>
+        </div>
+      </details>
       <p v-if="parseError" role="alert" class="hub-alert is-error">{{ parseError }}</p>
 
       <template v-if="report">
-        <div class="hub-meta-grid">
-          <div class="hub-meta-cell">
-            <span class="hub-label">{{ t('admin.strategy.hubImportMetaKind') }}</span>
-            <strong class="mono">
-              {{ report.kind ? t(`admin.strategy.hubKind.${report.kind}`) : report.origin_format }}
-            </strong>
-          </div>
-          <div class="hub-meta-cell">
-            <span class="hub-label">{{ t('admin.strategy.hubImportMetaAuthor') }}</span>
-            <span>{{ report.metadata?.author?.display_name || '—' }} · {{ report.version || '1.0.0' }}</span>
-          </div>
-          <div class="hub-meta-cell">
-            <span class="hub-label">{{ t('admin.strategy.hubImportMetaVenues') }}</span>
-            <span class="mono">{{ (report.compatibility?.venues || []).join(' / ') || '—' }}</span>
-          </div>
-          <div class="hub-meta-cell">
-            <span class="hub-label">{{ t('admin.strategy.hubImportMetaHash') }}</span>
-            <span class="mono">{{ report.canonical_sha256 ? report.canonical_sha256.slice(0, 16) : '—' }}</span>
-          </div>
-        </div>
-
-        <details v-if="history.length">
-          <summary>
-            {{ t('admin.strategy.hubLocalHistory') }} ({{ history.length }})
-            <span v-if="updateAvailable" class="badge badge-accent">{{ t('admin.strategy.hubNewerVersion') }}</span>
-          </summary>
-          <ul class="hub-list">
-            <li v-for="entry in history" :key="entry.id" class="mono">
-              {{ entry.source_meta?.package_version }} · {{ entry.name }} · {{ entry.id.slice(0, 8) }}
-              <span v-if="entry.source_meta?.canonical_sha256 === report.canonical_sha256">{{ t('admin.strategy.hubSameContent') }}</span>
-            </li>
-          </ul>
-        </details>
-        <div v-if="report.signature_status" class="hub-alert" :class="report.signature_status === 'verified' ? 'is-info' : 'is-warn'">
-          {{ report.package_id }} · {{ t(`admin.strategy.hubSignature.${report.signature_status}`) }}
-        </div>
         <div v-if="report.compatibility?.edition" class="hub-alert is-info">
           <strong>{{ report.metadata?.name }} · {{ report.compatibility.edition.toUpperCase() }}</strong>
           <div>{{ t(report.compatibility.venue_compatible ? 'admin.strategy.hubVenueListed' : 'admin.strategy.hubVenueReview') }}</div>
@@ -366,12 +347,32 @@ async function confirmImport() {
           <div v-if="report.compatibility.requires_llm">
             {{ t(report.compatibility.llm_ready ? 'admin.strategy.hubModelReady' : 'admin.strategy.hubModelMissing') }}
           </div>
-          <div v-if="report.compatibility.features?.length" class="mono">
-            {{ t('admin.strategy.hubFeatures') }} · {{ report.compatibility.features.join(', ') }}
-          </div>
-          <div v-if="report.compatibility.playbooks?.length" class="mono">
-            {{ t('admin.strategy.hubPlaybooks') }} · {{ report.compatibility.playbooks.join(', ') }}
-          </div>
+        </div>
+        <div v-if="report.ok" class="hub-options">
+          <label class="hub-field">
+            <span class="hub-label">{{ t('admin.strategy.hubImportNameOverride') }}</span>
+            <input v-model="nameOverride" class="field" maxlength="80" :placeholder="report.metadata?.name || ''" />
+          </label>
+          <label class="hub-check">
+            <input v-model="localizeSymbols" @change="inspect" type="checkbox" />
+            <span>{{ t('admin.strategy.hubImportOptLocalize') }}</span>
+          </label>
+          <label v-if="report.kind === 'strategy' && (report.summary?.has_embedded_prompt || report.summary?.has_custom_instruction)" class="hub-check">
+            <input v-model="importEmbeddedPrompt" @change="inspect" type="checkbox" />
+            <span>{{ t('admin.strategy.hubImportOptPrompt') }}</span>
+          </label>
+          <label v-if="report.kind === 'strategy' && report.summary?.has_embedded_council" class="hub-check">
+            <input v-model="importEmbeddedCouncil" @change="inspect" type="checkbox" />
+            <span>{{ t('admin.strategy.hubImportOptCouncil') }}</span>
+          </label>
+          <label v-if="report.kind === 'strategy' && report.risk_diff.length" class="hub-check">
+            <input v-model="applyAdvisoryRisk" @change="inspect" type="checkbox" />
+            <span>{{ t('admin.strategy.hubImportOptApplyRisk') }}</span>
+          </label>
+        </div>
+
+        <div v-if="report.signature_status" class="hub-alert" :class="report.signature_status === 'verified' ? 'is-info' : 'is-warn'">
+          {{ report.package_id }} · {{ t(`admin.strategy.hubSignature.${report.signature_status}`) }}
         </div>
         <div v-if="report.summary?.has_custom_instruction || report.summary?.has_embedded_prompt || report.kind === 'prompt'" class="hub-alert is-warn">
           {{ t('admin.strategy.hubPromptReview') }}
@@ -401,15 +402,57 @@ async function confirmImport() {
           </label>
         </div>
 
-        <div v-if="report.warnings.length" role="status" class="hub-alert is-warn">
-          <strong>{{ t('admin.strategy.hubImportWarningsTitle') }}</strong>
-          <ul class="hub-list">
-            <li v-for="(warn, idx) in report.warnings" :key="idx">{{ warn }}</li>
-          </ul>
-        </div>
+        <details>
+          <summary>{{ t('admin.strategy.packageCompatibility') }}</summary>
+          <div class="hub-meta-grid">
+            <div class="hub-meta-cell">
+              <span class="hub-label">{{ t('admin.strategy.hubImportMetaKind') }}</span>
+              <strong class="mono">
+                {{ report.kind ? t(`admin.strategy.hubKind.${report.kind}`) : report.origin_format }}
+              </strong>
+            </div>
+            <div class="hub-meta-cell">
+              <span class="hub-label">{{ t('admin.strategy.hubImportMetaAuthor') }}</span>
+              <span>{{ report.metadata?.author?.display_name || '—' }} · {{ report.version || '1.0.0' }}</span>
+            </div>
+            <div class="hub-meta-cell">
+              <span class="hub-label">{{ t('admin.strategy.hubImportMetaVenues') }}</span>
+              <span class="mono">{{ (report.compatibility?.venues || []).join(' / ') || '—' }}</span>
+            </div>
+            <div class="hub-meta-cell">
+              <span class="hub-label">{{ t('admin.strategy.hubImportMetaHash') }}</span>
+              <span class="mono">{{ report.canonical_sha256 ? report.canonical_sha256.slice(0, 16) : '—' }}</span>
+            </div>
+          </div>
 
-        <div v-if="report.risk_diff.length" class="hub-risk-box">
-          <h4 class="hub-subtitle">{{ t('admin.strategy.hubImportRiskDiffTitle') }}</h4>
+          <details v-if="history.length">
+            <summary>
+              {{ t('admin.strategy.hubLocalHistory') }} ({{ history.length }})
+              <span v-if="updateAvailable" class="badge badge-accent">{{ t('admin.strategy.hubNewerVersion') }}</span>
+            </summary>
+            <ul class="hub-list">
+              <li v-for="entry in history" :key="entry.id" class="mono">
+                {{ entry.source_meta?.package_version }} · {{ entry.name }} · {{ entry.id.slice(0, 8) }}
+                <span v-if="entry.source_meta?.canonical_sha256 === report.canonical_sha256">{{ t('admin.strategy.hubSameContent') }}</span>
+              </li>
+            </ul>
+          </details>
+          <div v-if="report.compatibility?.features?.length" class="mono">
+            {{ t('admin.strategy.hubFeatures') }} · {{ report.compatibility.features.join(', ') }}
+          </div>
+          <div v-if="report.compatibility?.playbooks?.length" class="mono">
+            {{ t('admin.strategy.hubPlaybooks') }} · {{ report.compatibility.playbooks.join(', ') }}
+          </div>
+        </details>
+        <details v-if="report.warnings.length" class="hub-alert is-warn">
+          <summary>{{ t('admin.strategy.hubImportWarningsTitle') }} ({{ report.warnings.length }})</summary>
+          <ul class="hub-list">
+            <li v-for="(warn, idx) in report.warnings" :key="idx">{{ warningText(warn) }}</li>
+          </ul>
+        </details>
+
+        <details v-if="report.risk_diff.length" class="hub-risk-box">
+          <summary>{{ t('admin.strategy.hubImportRiskDiffTitle') }} ({{ report.risk_diff.length }})</summary>
           <table class="table" :aria-label="t('admin.strategy.hubImportRiskDiffTitle')">
             <thead>
               <tr>
@@ -433,30 +476,8 @@ async function confirmImport() {
               </tr>
             </tbody>
           </table>
-        </div>
+        </details>
 
-        <div v-if="report.ok" class="hub-options">
-          <label class="hub-field">
-            <span class="hub-label">{{ t('admin.strategy.hubImportNameOverride') }}</span>
-            <input v-model="nameOverride" class="field" maxlength="80" :placeholder="report.metadata?.name || ''" />
-          </label>
-          <label class="hub-check">
-            <input v-model="localizeSymbols" @change="inspect" type="checkbox" />
-            <span>{{ t('admin.strategy.hubImportOptLocalize') }}</span>
-          </label>
-          <label v-if="report.kind === 'strategy' && (report.summary?.has_embedded_prompt || report.summary?.has_custom_instruction)" class="hub-check">
-            <input v-model="importEmbeddedPrompt" @change="inspect" type="checkbox" />
-            <span>{{ t('admin.strategy.hubImportOptPrompt') }}</span>
-          </label>
-          <label v-if="report.kind === 'strategy' && report.summary?.has_embedded_council" class="hub-check">
-            <input v-model="importEmbeddedCouncil" @change="inspect" type="checkbox" />
-            <span>{{ t('admin.strategy.hubImportOptCouncil') }}</span>
-          </label>
-          <label v-if="report.kind === 'strategy' && report.risk_diff.length" class="hub-check">
-            <input v-model="applyAdvisoryRisk" @change="inspect" type="checkbox" />
-            <span>{{ t('admin.strategy.hubImportOptApplyRisk') }}</span>
-          </label>
-        </div>
       </template>
     </div>
 
@@ -475,7 +496,15 @@ async function confirmImport() {
 .hub-file-btn:has(.sr-only:disabled) { opacity: 0.55; cursor: not-allowed; }
 .hub-modal-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: var(--ds-space-3);
+}
+.hub-modal-body summary { cursor:pointer; padding-block:var(--sp-1); font-size:var(--text-sm); }
+.hub-modal-body details[open] > summary { margin-bottom:var(--sp-2); }
+.hub-source:not([open]) summary { color:var(--ds-color-text-description); }
+@media (max-width:760px) {
+  .hub-check { min-height:40px; }
 }
 .hub-upload-row {
   display: flex;
@@ -499,11 +528,6 @@ async function confirmImport() {
 .hub-label {
   font-size: var(--text-xs);
   color: var(--ds-color-text-description);
-}
-.hub-subtitle {
-  margin: 0 0 var(--sp-2);
-  font-size: var(--text-sm);
-  font-weight: 600;
 }
 .hub-meta-grid {
   display: grid;

@@ -1,12 +1,13 @@
-"""Real-Time Parallel Shadow Runner: evaluates one candidate strategy version on live ticks."""
+"""Run selected strategy versions against market snapshots in independent sandboxes."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, wait
+from decimal import Decimal
+from functools import partial
 import hashlib
 import json
 import logging
 from pathlib import Path
-
-_logger = logging.getLogger(__name__)
 import re
 import time
 from typing import Any, Callable, Dict, List, Optional
@@ -18,12 +19,13 @@ from astra_backend.attribution.forward_shadow import (
     step_counterfactual_ledger,
 )
 from astra_backend.exchanges.base import canonical_base
-from astra_backend.file_locks import file_lock
+from astra_backend.file_locks import file_lock, try_file_lock
 from astra_backend.policy.io import _atomic_write_json
 from astra_backend.sandbox.adapter import SandboxExchangeAdapter
 from astra_backend.sandbox.data_warehouse import DEFAULT_DB_PATH, MarketReplayWarehouse
 from astra_backend.sandbox.replay import dispatch_sandbox_signals
-from astra_backend.shadow_evaluation import _evaluate_shadow_decisions as _eval_shadow_decisions_impl
+from astra_backend.shadow_matching import advance_shadow_market, load_trade_minutes
+from astra_backend.shadow_evaluation import _evaluate_shadow_decisions as _eval_shadow_decisions_impl, decision_summary
 from astra_backend.strategy_replay import (
     _load_replay_instrument_specs,
 )
@@ -42,7 +44,9 @@ __all__ = [
     "step_shadow_for_account",
 ]
 
+_logger = logging.getLogger(__name__)
 MAX_CONCURRENT_SHADOW_ARMS = 5
+SHADOW_STEP_TIMEOUT = 45
 
 
 def _shadow_dir(state_dir: Optional[Path] = None) -> Path:
@@ -159,6 +163,9 @@ def stop_shadow_session(account: str, *, state_dir: Optional[Path] = None) -> Op
     """Stop the active shadow session for an account and return its final comparison report."""
     path = _account_state_path(account, state_dir)
     if not path.is_file():
+        for arm in list_shadow_arms(account, state_dir=state_dir):
+            if arm.get("legacy_single") and arm["status"] == "active":
+                return stop_shadow_arm(account, arm["arm_id"], state_dir=state_dir)
         return None
     lock_path = path.with_suffix(".lock")
     with file_lock(lock_path):
@@ -179,7 +186,7 @@ def get_shadow_report(account: str, *, state_dir: Optional[Path] = None) -> Opti
     if not session:
         if not arms:
             return None
-        primary = dict(arms[0])
+        primary = dict(next((a for a in arms if a.get("legacy_single") and a["status"] == "active"), arms[0]))
         primary["arms"] = arms
         return primary
     report = _adapter_report_summary(session)
@@ -193,6 +200,8 @@ def start_shadow_arm(
     candidate_version_id: str,
     *,
     arm_id: Optional[str] = None,
+    status: str = "active",
+    legacy_single: bool = False,
     initial_equity: float = 10_000.0,
     risk_ratio: float = 0.015,
     candidate_version: Optional[Dict[str, Any]] = None,
@@ -215,7 +224,7 @@ def start_shadow_arm(
         existing = _read_session(path)
         if existing and existing.get("status") == "active" and not replace:
             raise ValueError(f"Shadow arm {eff_arm_id!r} is already active; stop it first or pass replace=True")
-        if not (existing and existing.get("status") == "active"):
+        if status == "active" and not (existing and existing.get("status") == "active"):
             active_arms = [a for a in list_shadow_arms(account, state_dir=state_dir) if a.get("status") == "active"]
             if len(active_arms) >= MAX_CONCURRENT_SHADOW_ARMS:
                 raise ValueError(f"Account {account!r} reached max concurrent shadow arms ({MAX_CONCURRENT_SHADOW_ARMS})")
@@ -224,7 +233,8 @@ def start_shadow_arm(
         session = {
             "session_id": uuid4().hex[:16],
             "arm_id": eff_arm_id,
-            "status": "active",
+            "legacy_single": legacy_single,
+            "status": status,
             "account_key": str(account),
             "venue": str(venue),
             "candidate_version_id": str(candidate_version_id),
@@ -315,15 +325,15 @@ def list_shadow_arms(account: str, *, state_dir: Optional[Path] = None) -> List[
     return reports
 
 
-def _live_action_from_cache(live_brain_cache: Optional[Dict[str, Any]], inst_id: str) -> str:
+def _live_action_from_cache(live_brain_cache: Optional[Dict[str, Any]], inst_id: str) -> str | None:
     if not isinstance(live_brain_cache, dict):
-        return "WAIT"
+        return None
     entry = live_brain_cache.get(inst_id)
     if not isinstance(entry, dict):
-        return "WAIT"
+        return None
     dec = entry.get("decision") if isinstance(entry.get("decision"), dict) else entry
-    act = str(dec.get("action") or "WAIT").strip().upper()
-    return act or "WAIT"
+    act = str(dec.get("action") or "").strip().upper()
+    return act or None
 
 
 def _evaluate_shadow_decisions(
@@ -346,7 +356,9 @@ def _evaluate_shadow_decisions(
     llm_call_fn: Optional[Callable[..., Any]],
     warehouse: MarketReplayWarehouse,
     cadence_ms: int,
+    reserve_cost: Optional[Callable] = None,
     intervention_sink: Optional[List[Dict[str, Any]]] = None,
+    decision_reasons: dict[str, str] | None = None,
 ) -> tuple[List[Dict[str, Any]], Dict[str, str], Optional[Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]]]:
     """Evaluate one shadow cycle using quant, hybrid, legacy llm, or llm_portfolio_v2."""
     return _eval_shadow_decisions_impl(
@@ -369,7 +381,9 @@ def _evaluate_shadow_decisions(
         warehouse=warehouse,
         cadence_ms=cadence_ms,
         resolve_model_fn=resolve_strategy_model,
+        reserve_cost=reserve_cost,
         intervention_sink=intervention_sink,
+        decision_reasons=decision_reasons,
     )
 
 
@@ -385,22 +399,34 @@ def _step_single_session_file(
     now_ms: int,
     llm_call_fn: Optional[Callable[..., Any]],
     warehouse: MarketReplayWarehouse,
+    minutes: dict | None = None,
+    skip_llm_budget_halted: bool = False,
+    revision: int | None = None,
+    reserve_cost: Optional[Callable] = None,
 ) -> Optional[Dict[str, Any]]:
     if not path.is_file():
         return None
     lock_path = path.with_suffix(".lock")
-    with file_lock(lock_path):
+    with try_file_lock(path.with_suffix(".step")) as lease:
+        if lease is None:
+            return None
         session = _read_session(path)
         if not session or session.get("status") != "active":
             return None
 
+        if (session.get("last_step_at_ms") or 0) >= now_ms:
+            return None
         adapter = SandboxExchangeAdapter(
             initial_balance=float(session.get("initial_equity") or 10_000.0),
             instrument_specs=specs or None,
             margin_mode="cross",
         )
         adapter.load_state(session.get("adapter_state") or {})
-        adapter.step(candle_snapshot)
+        prev_pos_bases = {p["base"] for p in adapter.positions()}
+        minute_gap = advance_shadow_market(adapter, session, now_ms, candle_snapshot, minutes or {})
+        previous_trades = len(adapter._trades)
+        curr_pos_bases = {p["base"] for p in adapter.positions()}
+        sl_tp_triggered = bool(prev_pos_bases - curr_pos_bases)
         cf_ledger = step_counterfactual_ledger(
             session.get("ai_counterfactual_ledger"),
             candle_snapshot,
@@ -409,42 +435,74 @@ def _step_single_session_file(
         intervention_sink: List[Dict[str, Any]] = []
 
         version = dict(session.get("candidate_version") or {})
-        if version.get("suite"):
-            from astra_backend.strategy_workbench_risk import resolved_suite_version
+        from astra_backend.strategy_workbench_risk import effective_risk_for_account
 
-            version = resolved_suite_version(version, session["account_key"])
+        vid = session["candidate_version_id"]
+        effective = effective_risk_for_account(account, version)
+        if vid.startswith("sim-"):
+            version["_pauses"] = session.setdefault("direction_pauses", {})
+            version.update(_simulation=vid.split("-")[1], risk_overrides=effective, risk_snapshot=effective)
+        elif version.get("suite"):
+            version.update(risk_overrides=effective, risk_snapshot=effective)
         cadence_ms = int(version.get("cadence_minutes") or 15) * 60_000
         live = {p["base"]: p for p in adapter.positions()}
         owned = dict(session.get("owned_positions") or {})
         action_counts = dict(session.get("action_counts") or {})
         usage_tracker = dict(session.get("token_usage") or {})
+        cost_before = Decimal(str(usage_tracker.get("estimated_cost_usd") or 0))
         from astra_backend.strategy_workbench import resolve_version_risk_dict
 
+        ttl = effective.get("ASTRA_LIMIT_ORDER_TTL_MINUTES")
         base_risk = _default_shadow_risk(len(factors))
-        risk, override_ratio = resolve_version_risk_dict(base_risk, version, universe_size=len(factors))
+        risk, override_ratio = resolve_version_risk_dict(base_risk, version, universe_size=len(factors), apply_replay_limits=False)
         eff_risk_ratio = float(override_ratio if override_ratio is not None else (session.get("risk_ratio") or 0.015))
 
-        signals, shadow_actions, stage5_fn = _evaluate_shadow_decisions(
-            version=version,
-            packages=[{"funding_rate_unit": "fraction", **f} for f in factors],
-            adapter=adapter,
-            live=live,
-            owned=owned,
-            risk=risk,
-            risk_ratio=eff_risk_ratio,
-            now_ms=now_ms,
-            account=str(account),
-            venue=str(session.get("venue") or "okx"),
-            specs=specs,
-            action_counts=action_counts,
-            usage_tracker=usage_tracker,
-            max_total_tokens=int(session.get("max_total_tokens") or 500_000),
-            max_cost_usd=float(session.get("max_cost_usd") or 5.0),
-            llm_call_fn=llm_call_fn,
-            warehouse=warehouse,
-            cadence_ms=cadence_ms,
-            intervention_sink=intervention_sink,
+        last_llm_ms = session.get("last_llm_eval_at_ms")
+        cadence_due = (
+            last_llm_ms is None
+            or sl_tp_triggered
+            or (now_ms - int(last_llm_ms)) >= max(60_000, cadence_ms - 60_000)
         )
+        should_call_llm = cadence_due and not skip_llm_budget_halted
+        if cadence_due:
+            session["due"] = session.get("due", 0) + 1
+        price_only = any(not ((f.get("high") or f.get("high_15m")) and
+                              (f.get("low") or f.get("low_15m"))) for f in factors)
+        if price_only:
+            session["price_only"] = session.get("price_only", 0) + 1
+
+        cycle_actions: Dict[str, int] = {}
+        shadow_actions: Dict[str, str] = {}
+        decision_reasons: dict[str, str] = {}
+        signals = []
+        if should_call_llm:
+            usage_tracker.pop("last_call", None)
+            usage_tracker["budget_halted"] = False
+            signals, shadow_actions, stage5_fn = _evaluate_shadow_decisions(
+                version=version,
+                packages=[{"funding_rate_unit": "fraction", **f} for f in factors],
+                adapter=adapter,
+                live=live,
+                owned=owned,
+                risk=risk,
+                risk_ratio=eff_risk_ratio,
+                now_ms=now_ms,
+                account=str(account),
+                venue=str(session.get("venue") or "okx"),
+                specs=specs,
+                action_counts=action_counts,
+                usage_tracker=usage_tracker,
+                max_total_tokens=int(session.get("max_total_tokens") or 500_000),
+                max_cost_usd=float(session.get("max_cost_usd") or 5.0),
+                llm_call_fn=llm_call_fn,
+                warehouse=warehouse,
+                cadence_ms=cadence_ms,
+                intervention_sink=intervention_sink,
+                decision_reasons=decision_reasons,
+                reserve_cost=reserve_cost,
+            )
+            if (usage_tracker.get("last_call") or {}).get("source") == "budget_halted":
+                should_call_llm = False
         if intervention_sink:
             cf_ledger = record_ai_interventions(
                 cf_ledger,
@@ -453,23 +511,50 @@ def _step_single_session_file(
                 risk_ratio=eff_risk_ratio,
                 now_ms=now_ms,
             )
-        cycle_actions: Dict[str, int] = {}
-        closed_for_reeval = dispatch_sandbox_signals(adapter, signals, cycle_actions, entries_only=False)
-        if closed_for_reeval and callable(stage5_fn):
-            reeval_sigs = stage5_fn(closed_for_reeval)
-            if reeval_sigs:
-                dispatch_sandbox_signals(adapter, reeval_sigs, cycle_actions, entries_only=True)
-                for rs in reeval_sigs:
-                    if rs.get("symbol"):
-                        shadow_actions[str(rs["symbol"])] = str(rs.get("action") or shadow_actions.get(str(rs["symbol"]), "WAIT"))
+        if should_call_llm:
+            if not usage_tracker.get("last_error") and shadow_actions:
+                session["successful"] = session.get("successful", 0) + 1
+            def tag_entries(entries):
+                for signal in entries:
+                    if signal.get("action") in ("BUY_LONG", "SELL_SHORT"):
+                        signal["decision_id"] = f"{now_ms}-{signal['symbol']}"
+                        if signal["symbol"] in (usage_tracker.get("quotes") or {}):
+                            signal["strict_limit_fill"] = True
+                        if ttl and signal.get("expires_at_ms"):
+                            ttl_ms = int(ttl) * 60_000
+                            signal["expires_at_ms"] = now_ms + ttl_ms
 
-        for k, v in cycle_actions.items():
-            action_counts[k] = int(action_counts.get(k, 0)) + int(v)
+            tag_entries(signals)
+            closed_for_reeval = dispatch_sandbox_signals(adapter, signals, cycle_actions, entries_only=False)
+            if closed_for_reeval and callable(stage5_fn):
+                reeval_sigs = stage5_fn(closed_for_reeval)
+                if reeval_sigs:
+                    tag_entries(reeval_sigs)
+                    signals.extend(reeval_sigs)
+                    dispatch_sandbox_signals(adapter, reeval_sigs, cycle_actions, entries_only=True)
+                    for rs in reeval_sigs:
+                        if rs.get("symbol"):
+                            shadow_actions[str(rs["symbol"])] = str(rs.get("action") or shadow_actions.get(str(rs["symbol"]), "WAIT"))
+            for k, v in cycle_actions.items():
+                action_counts[k] = int(action_counts.get(k, 0)) + int(v)
+            cycle_no = int(session.get("cycles_evaluated") or 0) + 1
+            session["cycles_evaluated"] = cycle_no
+            session["symbol_evaluations"] = int(session.get("symbol_evaluations") or 0) + len(factors)
+            session["last_llm_eval_at_ms"] = now_ms
+        else:
+            cycle_no = int(session.get("cycles_evaluated") or 0)
+            if not cadence_due:
+                session["cadence_skipped_ticks"] = int(session.get("cadence_skipped_ticks") or 0) + 1
 
-        cycle_no = int(session.get("cycles_evaluated") or 0) + 1
-        session["cycles_evaluated"] = cycle_no
-        session["symbol_evaluations"] = int(session.get("symbol_evaluations") or 0) + len(factors)
+        for trade in adapter._trades[previous_trades:]:
+            for signal in signals:
+                if canonical_base(str(signal.get("symbol") or "")) == trade.get("base"):
+                    trade["decision_reason"] = str(signal.get("reason") or "")[:240]
+                    break
         session["last_step_at_ms"] = now_ms
+        cost_after = Decimal(str(usage_tracker.get("estimated_cost_usd") or 0))
+        cost_delta_usd = float(max(Decimal(0), cost_after - cost_before))
+        session["last_error"] = usage_tracker.get("last_error")
 
         cur_eq = adapter.equity
         peak = max(float(session.get("peak_equity") or cur_eq), cur_eq)
@@ -487,22 +572,51 @@ def _step_single_session_file(
         diverged_syms: List[str] = []
         for iid, s_act in shadow_actions.items():
             l_act = _live_action_from_cache(live_brain_cache, iid)
+            if l_act is None:
+                session["unmatched"] = session.get("unmatched", 0) + 1
+                continue
+            session["compared_actions"] = session.get("compared_actions", session.get("total_divergences", 0)) + 1
             if s_act != l_act:
                 diverged_syms.append(iid)
                 session["total_divergences"] = int(session.get("total_divergences") or 0) + 1
+                entry = (live_brain_cache or {})[iid]
+                event = [entry.get("cycle_id") or now_ms, iid]
+                recent = session.setdefault("event_keys", [])
+                if event not in recent:
+                    session["events"] = session.get("events", 0) + 1
+                    session["event_keys"] = (recent + [event])[-256:]
+                decision = entry["decision"] if isinstance(entry.get("decision"), dict) else entry
                 div_log.append({
                     "cycle": cycle_no,
                     "ts_ms": now_ms,
                     "instId": iid,
                     "shadow_action": s_act,
                     "live_action": l_act,
+                    "live_reason": decision_summary(decision),
+                    "reason": decision_reasons.get(iid, ""),
                     "virtual_equity": cur_eq,
                 })
 
         session["divergence_log"] = div_log[-200:]
+        if minute_gap or price_only or (cadence_due and (
+            not should_call_llm or usage_tracker.get("last_error") or not shadow_actions
+            or usage_tracker.get("market_gaps") or not usage_tracker.get("market_verified")
+            or len(shadow_actions) < len(factors) or not live_brain_cache
+        )):
+            session["gaps"] = session.get("gaps", 0) + 1
         eq_curve = list(session.get("equity_curve") or [])
-        eq_curve.append({"ts_ms": now_ms, "equity": cur_eq})
-        session["equity_curve"] = eq_curve[-500:]
+        settings = [risk, str(eff_risk_ratio), factors[0].get("_direction_bars"), cadence_ms, ttl, "closed-1m"]
+        if settings != session.get("comparison_settings"):
+            session["comparison_settings"] = settings
+            session["segment"] = session.get("segment", 0) + 1
+        point = {"ts_ms": now_ms, "segment": session["segment"], "equity": cur_eq, "calls": usage_tracker.get("attempts", 0),
+                 "due": session.get("due", 0), "successful": session.get("successful", 0),
+                 "compared": session.get("compared_actions", 0), "events": session.get("events", 0),
+                 "gaps": session.get("gaps", 0), "cost": str(cost_after), "divergences": session.get("total_divergences", 0)}
+        if eq_curve and eq_curve[-1]["ts_ms"] > now_ms:
+            eq_curve.clear()
+        eq_curve.append(point)
+        session["equity_curve"] = eq_curve[-4096:]
         session["owned_positions"] = {b: owned[b] for b in owned if b in {p["base"] for p in adapter.positions()}}
         session["action_counts"] = action_counts
         session["token_usage"] = usage_tracker
@@ -520,7 +634,23 @@ def _step_single_session_file(
         session["playbook_breakdown"] = pb_trades
         session["adapter_state"] = adapter.export_state()
         session["ai_counterfactual_ledger"] = cf_ledger
-        _atomic_write_json(path, session)
+        from astra_backend.shadow_report import record_comparisons
+
+        record_comparisons(session, shadow_actions, live_brain_cache, decision_reasons, signals, usage_tracker, now_ms)
+        portfolio_path = path.parent.parent / "portfolio.json"
+        with file_lock(portfolio_path.with_suffix(".lock")), file_lock(lock_path):
+            current = _read_session(path)
+            if not current or current.get("session_id") != session["session_id"]:
+                return None
+            saved = _read_session(portfolio_path) or {}
+            stale = revision is not None and saved.get("revision", 0) != revision
+            if current.get("status") != "active" or stale:
+                current["token_usage"] = usage_tracker
+                _atomic_write_json(path, current)
+                return None
+            for key in ("max_total_tokens", "max_cost_usd", "risk_ratio"):
+                session[key] = current[key]
+            _atomic_write_json(path, session)
 
         report = _adapter_report_summary(session)
         out = {
@@ -530,6 +660,8 @@ def _step_single_session_file(
             "virtual_return_pct": report["virtual_return_pct"],
             "actions_executed": cycle_actions,
             "diverged_symbols": diverged_syms,
+            "llm_evaluated": should_call_llm,
+            "cost_delta_usd": cost_delta_usd,
         }
         if session.get("arm_id"):
             out["arm_id"] = session["arm_id"]
@@ -540,6 +672,8 @@ def step_shadow_for_account(
     account: str,
     *,
     all_factors: List[Dict[str, Any]],
+    expected_primary: list | None = None,
+    expected_revision: int | None = None,
     live_brain_cache: Optional[Dict[str, Any]] = None,
     live_equity_usdt: Optional[float] = None,
     as_of_ms: Optional[int] = None,
@@ -548,13 +682,37 @@ def step_shadow_for_account(
     warehouse: Optional[MarketReplayWarehouse] = None,
 ) -> Optional[Dict[str, Any]]:
     """Advance one live cycle for an account's primary shadow session and all active parallel arms."""
-    primary_path = _account_state_path(account, state_dir)
-    arms_dir = _account_arms_dir(account, state_dir)
-    arm_paths = sorted(arms_dir.glob("*.json")) if arms_dir.is_dir() else []
-    if not primary_path.is_file() and not arm_paths:
+    now_ms = int(as_of_ms if as_of_ms is not None else time.time() * 1000)
+    from astra_backend.shadow_portfolio import (
+        get_shadow_portfolio_config, reconcile_transition, reserve_daily_cost,
+    )
+    from astra_backend import strategy_workbench as wb
+    from astra_backend.shadow_comparison import record_baseline, yesterday_report
+
+    with file_lock(wb._path()):
+        state = wb._read(wb._path())
+        primary_id = state["active"].get(account)
+        history = state["activation_history"].get(account) or []
+        if history:
+            reconcile_transition(account, history[-1], state_dir=state_dir)
+        pcfg = get_shadow_portfolio_config(account, state_dir=state_dir, now_ms=now_ms)
+        if expected_primary is not None and expected_primary != [primary_id, history[-1]["at"] if history else None]:
+            return None
+        if expected_revision is not None and pcfg.get("revision", 0) != expected_revision:
+            return None
+        if not pcfg["enabled"]:
+            return None
+        selected = set(pcfg["selected_version_ids"]) - {primary_id}
+        paths = {}
+        active_arms = []
+        for arm in list_shadow_arms(account, state_dir=state_dir):
+            vid = arm["candidate_version_id"]
+            if arm["status"] == "active" and vid in selected:
+                active_arms.append(arm)
+                paths.setdefault(vid, _arm_state_path(account, arm["arm_id"], state_dir))
+    if not paths:
         return None
 
-    now_ms = int(as_of_ms if as_of_ms is not None else time.time() * 1000)
     factors = [dict(f) for f in (all_factors or []) if isinstance(f, dict) and f.get("instId")]
     if not factors:
         return None
@@ -584,45 +742,44 @@ def step_shadow_for_account(
     symbols = [str(f["instId"]) for f in factors]
     specs = _load_replay_instrument_specs(symbols)
     wh = warehouse or MarketReplayWarehouse(config_path(ROOT).with_name(DEFAULT_DB_PATH.name))
+    minutes = load_trade_minutes(active_arms, symbols, now_ms, account.partition(":")[0], wh,
+                                 online=expected_primary is not None)
 
-    primary_res = _step_single_session_file(
-        primary_path,
-        account,
-        factors=factors,
-        candle_snapshot=candle_snapshot,
-        specs=specs,
-        live_brain_cache=live_brain_cache,
-        live_equity_usdt=live_equity_usdt,
-        now_ms=now_ms,
-        llm_call_fn=llm_call_fn,
-        warehouse=wh,
-    )
-    arm_results: List[Dict[str, Any]] = []
-    for ap in arm_paths:
+    directory = _account_arms_dir(account, state_dir).parent
+    with file_lock(wb._path()):
+        latest = wb._read(wb._path())
+        if (latest["active"].get(account) != primary_id
+                or latest["activation_history"].get(account, []) != history):
+            return None
+        yesterday_report(directory, now_ms)
+        record_baseline(directory, primary_id, now_ms, live_equity_usdt,
+                        activation=history[-1]["at"] if history else None)
+
+    def run_arm(vid, path):
         try:
-            r = _step_single_session_file(
-                ap,
-                account,
-                factors=factors,
-                candle_snapshot=candle_snapshot,
-                specs=specs,
-                live_brain_cache=live_brain_cache,
-                live_equity_usdt=live_equity_usdt,
-                now_ms=now_ms,
-                llm_call_fn=llm_call_fn,
-                warehouse=wh,
+            return _step_single_session_file(
+                path, account, factors=factors, candle_snapshot=candle_snapshot, specs=specs,
+                live_brain_cache=live_brain_cache, live_equity_usdt=live_equity_usdt,
+                now_ms=now_ms, llm_call_fn=llm_call_fn, warehouse=wh, minutes=minutes,
+                skip_llm_budget_halted=pcfg["daily_budget_halted"], revision=pcfg.get("revision", 0),
+                reserve_cost=partial(reserve_daily_cost, account, vid, state_dir=state_dir, now_ms=now_ms),
             )
-            if r is not None:
-                arm_results.append(r)
-        except Exception as arm_exc:
-            _logger.warning("Shadow arm step skipped (%s): %s", ap.name, arm_exc)
+        except Exception as exc:
+            _logger.warning("Shadow arm step failed (%s): %s", path.name, type(exc).__name__)
+            with file_lock(path.with_suffix(".lock")):
+                session = _read_session(path)
+                if session and session.get("status") == "active":
+                    session["last_error"] = "evaluation_error"
+                    _atomic_write_json(path, session)
+            return None
 
-    if primary_res is not None:
-        if arm_results:
-            primary_res["arms"] = arm_results
-        return primary_res
-    if arm_results:
-        out = dict(arm_results[0])
-        out["arms"] = arm_results
-        return out
-    return None
+    pool = ThreadPoolExecutor(max_workers=MAX_CONCURRENT_SHADOW_ARMS)
+    try:
+        jobs = [pool.submit(run_arm, vid, path) for vid, path in paths.items()]
+        done, pending = wait(jobs, timeout=SHADOW_STEP_TIMEOUT)
+        if pending:
+            _logger.warning("Shadow step deadline exceeded for %d arms", len(pending))
+        results = [row for job in jobs if job in done and (row := job.result())]
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return {**results[0], "arms": results} if results else None

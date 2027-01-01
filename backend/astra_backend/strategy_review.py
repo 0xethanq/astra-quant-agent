@@ -25,6 +25,7 @@ class Activation(BaseModel):
     account_scope: str
     reason: str = Field(default="", max_length=300)
     idempotency_key: str | None = Field(default=None, min_length=4, max_length=64)
+    move_previous_to_shadow: bool = False
 
 
 def _pick(record: dict, *keys: str) -> dict:
@@ -378,7 +379,8 @@ def strategy_review(account: str, candidate: str, job_id: str | None, *, lab_job
 
 def activate_reviewed(account: str, candidate: str, *, expected: str | None, actor: str,
                       reason: str, job_id: str | None, review_id: str,
-                      idempotency_key: str | None = None, lab_job_id: str | None = None) -> dict:
+                      idempotency_key: str | None = None, lab_job_id: str | None = None,
+                      move_previous_to_shadow: bool = False) -> dict:
     """Rebuild evidence outside the write lock. Commit the summary with the account transition."""
     if idempotency_key:
         # Handle network-timeout retry cleanly when the prior activation already succeeded.
@@ -389,7 +391,8 @@ def activate_reviewed(account: str, candidate: str, *, expected: str | None, act
         )
         if matched is not None:
             prev_rev = (matched.get("review") or {}).get("review_id")
-            if matched.get("to_version") == candidate and prev_rev == review_id:
+            if (matched.get("to_version") == candidate and prev_rev == review_id
+                    and bool(matched.get("move_previous_to_shadow")) == move_previous_to_shadow):
                 return {
                     "account": account,
                     "from_version": matched.get("from_version"),
@@ -415,5 +418,5 @@ def activate_reviewed(account: str, candidate: str, *, expected: str | None, act
         }
     return activate(
         account, candidate, expected=expected, actor=actor, reason=reason,
-        review=review, idempotency_key=idempotency_key,
+        review=review, idempotency_key=idempotency_key, move_previous_to_shadow=move_previous_to_shadow,
     )
