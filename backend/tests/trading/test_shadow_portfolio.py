@@ -660,6 +660,27 @@ def test_default_primary_and_unmatched_new_baseline(tmp_path):
     assert history["start_ms"] == 1
 
 
+def test_quote_experiments_do_not_share_cached_decisions(portfolio_env, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from astra_backend import shadow_portfolio as sp, shadow_runner
+
+    # Make the first response available before the second request reaches the cache.
+    monkeypatch.setattr(shadow_runner, "ThreadPoolExecutor", lambda **kw: ThreadPoolExecutor(max_workers=1))
+    account, _, _, _, calls, step = portfolio_env
+    view = sp.get_shadow_portfolio_view(account)
+    pair = list(view["experiments"].values())
+    sp.update_shadow_portfolio(account, enabled=True, selected_version_ids=pair,
+                               expected_revision=view["portfolio"]["revision"])
+    step()
+    report = sp.get_shadow_portfolio_view(account)
+    assert len(calls) == 2
+    assert report["portfolio"]["daily_cost_spent_usd"] == 0.16
+    assert {arm["candidate_version_id"] for arm in report["arms"]} == set(pair)
+    for arm in report["arms"]:
+        assert arm["token_usage"]["attempts"] == 1
+        assert arm["token_usage"]["cache_hits"] == 0
+
+
 def test_simulations_bound_to_active_version_and_revision(portfolio_env):
     from astra_backend import shadow_portfolio as sp, strategy_workbench as wb
 

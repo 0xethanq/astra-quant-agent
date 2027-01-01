@@ -199,6 +199,8 @@ def _evaluate_shadow_decisions(
                 warehouse,
                 schema_version=PORTFOLIO_V2_SCHEMA_VERSION,
                 cache_meta={"shadow": True, "version_id": version.get("id")},
+                # Simulated primary and quote variant must each infer and settle their own call.
+                cache_policy="no_write" if version.get("_simulation") else "reuse",
                 response_format={
                     "type": "json_schema",
                     "json_schema": {
